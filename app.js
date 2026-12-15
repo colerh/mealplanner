@@ -282,10 +282,16 @@ function renderRecipeList(tab) {
       return;
     }
     resultsEl.innerHTML = filtered.map(r => `
-      <div class="card recipe-card" data-id="${r.id}">
-        <div class="title">${escapeHtml(r.title)}</div>
-        <div class="meta">${r.servings ? `${escapeHtml(String(r.servings))} servings · ` : ''}${(r.ingredients || []).length} ingredients</div>
-        ${(r.tags || []).length ? `<div class="tags">${r.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+      <div class="recipe-card" data-id="${r.id}">
+        ${r.photoUrl ? `<img class="recipe-thumb" src="${escapeHtml(r.photoUrl)}" alt="" onerror="this.outerHTML='<div class=&quot;recipe-thumb&quot;>🍽️</div>'">` : `<div class="recipe-thumb">🍽️</div>`}
+        <div class="recipe-card-body">
+          <div class="title">${escapeHtml(r.title)}</div>
+          <div class="meta">${r.servings ? `${escapeHtml(String(r.servings))} servings` : 'Recipe'}${(r.tags || []).length ? ` · ${escapeHtml(r.tags.slice(0, 2).join(', '))}` : ''}</div>
+        </div>
+        <div class="recipe-card-stat">
+          <div class="num">${(r.ingredients || []).length}</div>
+          <div class="label">Ingr.</div>
+        </div>
       </div>
     `).join('');
     resultsEl.querySelectorAll('.recipe-card').forEach(card => card.addEventListener('click', () => goToRecipeDetail(card.dataset.id)));
@@ -384,16 +390,59 @@ function instructionRowHtml(step = '', idx = 0) {
     </div>`;
 }
 
+// Downscales/compresses an uploaded photo client-side before storing it as a
+// base64 data URI — localStorage has a few MB of headroom total, so a handful
+// of unresized phone photos would eat through that fast.
+function resizeImageFile(file, maxDim = 640, quality = 0.75) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > height && width > maxDim) { height = Math.round(height * maxDim / width); width = maxDim; }
+        else if (height >= width && height > maxDim) { width = Math.round(width * maxDim / height); height = maxDim; }
+        const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Could not load image.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 function renderRecipeForm(tab, id, draft) {
   const editing = !!id;
   let recipe = editing ? getRecipe(id) : draft;
   if (editing && !recipe) { tab.innerHTML = `<div class="empty-state">Recipe not found.</div>`; return; }
-  recipe = recipe || { title: '', sourceUrl: '', servings: '', ingredients: [{}], instructions: [''], tags: [] };
+  recipe = recipe || { title: '', sourceUrl: '', servings: '', ingredients: [{}], instructions: [''], tags: [], photoUrl: '' };
   if (!recipe.ingredients?.length) recipe.ingredients = [{ amount: '', unit: '', name: '' }];
   if (!recipe.instructions?.length) recipe.instructions = [''];
+  let formPhotoUrl = recipe.photoUrl || '';
+
+  function photoPreviewHtml() {
+    return formPhotoUrl
+      ? `<img src="${escapeHtml(formPhotoUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'⚠️'}))">`
+      : '🍽️';
+  }
 
   tab.innerHTML = `
     <div class="top-bar"><h1 style="margin:0">${editing ? 'Edit' : 'New'} Recipe</h1></div>
+    <div class="card">
+      <h2>Photo</h2>
+      <div class="photo-upload-row">
+        <div class="photo-upload-preview" id="photo-preview">${photoPreviewHtml()}</div>
+        <div class="btn-row" style="flex:1">
+          <label class="btn btn-outline btn-sm" style="cursor:pointer">Upload<input type="file" accept="image/*" id="photo-file-input" style="display:none"></label>
+          <button type="button" class="btn btn-ghost btn-sm" id="remove-photo-btn" ${formPhotoUrl ? '' : 'style="display:none"'}>Remove</button>
+        </div>
+      </div>
+      <div class="field"><label>Or paste an image URL</label><input type="url" id="f-photo-url" value="${formPhotoUrl.startsWith('http') ? escapeHtml(formPhotoUrl) : ''}" placeholder="https://..."></div>
+    </div>
     <div class="card">
       <div class="field"><label>Title</label><input type="text" id="f-title" value="${escapeHtml(recipe.title)}" placeholder="Recipe name"></div>
       <div class="field-row">
@@ -416,6 +465,31 @@ function renderRecipeForm(tab, id, draft) {
       ${editing ? '<button class="btn btn-danger" id="delete-recipe-btn">Delete</button>' : ''}
     </div>
   `;
+
+  const photoPreview = tab.querySelector('#photo-preview');
+  const removePhotoBtn = tab.querySelector('#remove-photo-btn');
+  function updatePhotoPreview() {
+    photoPreview.innerHTML = photoPreviewHtml();
+    removePhotoBtn.style.display = formPhotoUrl ? '' : 'none';
+  }
+  tab.querySelector('#f-photo-url').addEventListener('input', e => { formPhotoUrl = e.target.value.trim(); updatePhotoPreview(); });
+  tab.querySelector('#photo-file-input').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      formPhotoUrl = await resizeImageFile(file);
+      tab.querySelector('#f-photo-url').value = '';
+      updatePhotoPreview();
+    } catch (err) {
+      toast('Could not read that image.', 'error');
+    }
+  });
+  removePhotoBtn.addEventListener('click', () => {
+    formPhotoUrl = '';
+    tab.querySelector('#f-photo-url').value = '';
+    tab.querySelector('#photo-file-input').value = '';
+    updatePhotoPreview();
+  });
 
   const ingRows = tab.querySelector('#ingredient-rows');
   const stepRows = tab.querySelector('#instruction-rows');
@@ -455,6 +529,7 @@ function renderRecipeForm(tab, id, draft) {
       id: id || uuid(), title,
       sourceUrl: tab.querySelector('#f-source').value.trim(),
       servings: tab.querySelector('#f-servings').value.trim(),
+      photoUrl: formPhotoUrl,
       ingredients, instructions, tags,
     };
     saveRecipe(saved);
@@ -467,6 +542,7 @@ function renderRecipeDetail(tab, id) {
   const recipe = getRecipe(id);
   if (!recipe) { tab.innerHTML = `<div class="empty-state">Recipe not found.</div>`; return; }
   tab.innerHTML = `
+    ${recipe.photoUrl ? `<img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.remove()">` : ''}
     <div class="top-bar">
       <h1 style="margin:0">${escapeHtml(recipe.title)}</h1>
       <div class="btn-row">
@@ -553,6 +629,14 @@ function parseTags(node) {
   addAll(node.keywords); addAll(node.recipeCategory); addAll(node.recipeCuisine);
   return Array.from(tags).slice(0, 12);
 }
+function parseImage(raw) {
+  if (!raw) return '';
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first) return '';
+  if (typeof first === 'string') return first;
+  if (typeof first === 'object') return first.url || (Array.isArray(first['@list']) ? first['@list'][0] : '') || '';
+  return '';
+}
 function extractJsonLdRecipe(html, sourceUrl) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const recipeNode = collectJsonLdNodes(doc).find(isRecipeNode);
@@ -563,6 +647,7 @@ function extractJsonLdRecipe(html, sourceUrl) {
     ingredients: parseIngredients(recipeNode.recipeIngredient || recipeNode.ingredients),
     instructions: parseInstructions(recipeNode.recipeInstructions),
     tags: parseTags(recipeNode),
+    photoUrl: parseImage(recipeNode.image),
   };
 }
 async function importRecipeFromUrl(url) {
@@ -1531,6 +1616,8 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem('mealplanner_theme', theme);
   document.querySelectorAll('.theme-toggle').forEach(btn => { btn.textContent = theme === 'dark' ? '☀️ Light' : '🌙 Dark'; });
+  const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (statusBarMeta) statusBarMeta.content = theme === 'dark' ? 'black-translucent' : 'default';
 }
 function toggleTheme() { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); }
 
@@ -1552,7 +1639,7 @@ async function checkKrogerOAuthRedirect() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  applyTheme(localStorage.getItem('mealplanner_theme') || 'dark');
+  applyTheme(localStorage.getItem('mealplanner_theme') || 'light');
 
   document.querySelectorAll('#sidebar .nav-item[data-tab], #bottom-nav .nav-item[data-tab]').forEach(el => {
     el.addEventListener('click', () => showTab(el.dataset.tab));

@@ -470,6 +470,7 @@ function promptModal(title, placeholder = '') {
 // ── Tabs ────────────────────────────────────────────────────────────────────
 let activeTab = 'plan';
 function showTab(id) {
+  if (activeTab === 'tv' && id !== 'tv') stopTvDashboard();
   activeTab = id;
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-' + id)?.classList.add('active');
@@ -481,6 +482,7 @@ function showTab(id) {
   if (id === 'pantry')   renderPantryTab();
   if (id === 'shopping') renderShoppingTab();
   if (id === 'settings') renderSettingsTab();
+  if (id === 'tv')       renderTvTab();
 }
 function refreshCurrentTab() { showTab(activeTab); }
 function openMenu() { document.getElementById('menu-overlay').classList.add('open'); }
@@ -1747,6 +1749,88 @@ function drawTodayView(content) {
     }));
   }
   draw();
+}
+
+// ── TV mode (kitchen-tablet dashboard) ───────────────────────────────────────
+// A separate, deliberately big-text tab meant for a tablet mounted in the
+// kitchen: today's meals, pantry alerts, and the shopping count, with no
+// interaction needed beyond glancing at it. Auto-refreshes on a timer since
+// nothing else will trigger a re-render while it just sits there.
+let tvRefreshTimer = null;
+function stopTvDashboard() {
+  if (tvRefreshTimer) { clearInterval(tvRefreshTimer); tvRefreshTimer = null; }
+}
+function renderTvTab() {
+  const content = document.getElementById('tv-content');
+
+  function draw() {
+    const settings = getSettings();
+    const todayISO = getTodayStr();
+    const mealPlan = getMealPlan();
+    const recipesById = Object.fromEntries(getRecipes().map(r => [r.id, r]));
+    const pantryAlerts = getPantry().filter(p => p.status === 'low' || p.status === 'out' || expiryInfo(p).soon);
+    const shoppingUnchecked = getShopping().filter(i => !i.checked);
+    const now = new Date();
+    const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    const timeLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+    const slotsHtml = settings.mealSlots.map(slot => {
+      const entry = mealPlan.find(e => e.date === todayISO && e.mealSlot === slot);
+      const recipe = entry ? recipesById[entry.recipeId] : null;
+      return `
+        <div class="tv-slot">
+          <div class="tv-slot-label">${escapeHtml(slot)}</div>
+          <div class="tv-slot-value">${recipe ? escapeHtml(recipe.title) : '—'}</div>
+        </div>`;
+    }).join('');
+
+    content.innerHTML = `
+      <div class="tv-dashboard">
+        <div class="tv-header">
+          <div>
+            <div class="tv-date">${escapeHtml(dateLabel)}</div>
+            <div class="tv-time">${escapeHtml(timeLabel)}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-outline" id="tv-fullscreen">⛶ Fullscreen</button>
+            <button class="btn btn-ghost" id="tv-exit">✕ Exit</button>
+          </div>
+        </div>
+        <div class="tv-grid">
+          <div class="tv-panel">
+            <div class="tv-panel-title">Today's Meals</div>
+            ${slotsHtml}
+          </div>
+          <div class="tv-panel">
+            <div class="tv-panel-title">Pantry Alerts</div>
+            ${pantryAlerts.length ? pantryAlerts.map(p => {
+              const expiry = expiryInfo(p);
+              const isRed = p.status === 'out' || expiry.cls === 'expired';
+              return `<div class="tv-row"><span>${escapeHtml(p.ingredientName)}</span><span class="tv-tag ${isRed ? 'tv-tag-red' : 'tv-tag-amber'}">${p.status !== 'have' ? p.status : expiry.label}</span></div>`;
+            }).join('') : '<div class="tv-empty">All good 🎉</div>'}
+          </div>
+          <div class="tv-panel">
+            <div class="tv-panel-title">Shopping List</div>
+            <div class="tv-big-num">${shoppingUnchecked.length}</div>
+            <div class="tv-sub">item${shoppingUnchecked.length === 1 ? '' : 's'} to get</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    content.querySelector('#tv-exit').addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      showTab('plan');
+    });
+    content.querySelector('#tv-fullscreen').addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => toast('Fullscreen not available on this device.', 'error'));
+    });
+  }
+
+  draw();
+  stopTvDashboard();
+  tvRefreshTimer = setInterval(draw, 60000);
 }
 
 function drawWeekView(content) {

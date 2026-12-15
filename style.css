@@ -471,6 +471,30 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
 .match-option .info .desc { font-size: 13px; }
 .match-option .info .price { font-size: 12px; color: var(--accent); font-weight: 700; }
 
+/* ── TV Mode ─────────────────────────────────────── */
+.tv-dashboard { display: flex; flex-direction: column; gap: 18px; }
+.tv-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.tv-date { font-size: 26px; font-weight: 800; }
+.tv-time { font-size: 15px; color: var(--text2); font-weight: 600; margin-top: 2px; }
+.tv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.tv-panel { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 20px; }
+.tv-panel-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text2); margin-bottom: 14px; }
+.tv-slot { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--border); gap: 12px; }
+.tv-slot:last-child { border-bottom: none; }
+.tv-slot-label { font-size: 13px; font-weight: 700; text-transform: capitalize; color: var(--text2); flex-shrink: 0; }
+.tv-slot-value { font-size: 18px; font-weight: 700; text-align: right; }
+.tv-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; font-size: 15px; }
+.tv-tag { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; text-transform: uppercase; }
+.tv-tag-amber { background: rgba(245,158,11,.16); color: var(--amber); }
+.tv-tag-red { background: rgba(226,63,63,.14); color: var(--red); }
+.tv-big-num { font-size: 48px; font-weight: 800; color: var(--accent); line-height: 1; }
+.tv-sub { color: var(--text2); font-size: 13px; margin-top: 4px; }
+.tv-empty { color: var(--text2); font-size: 14px; padding: 6px 0; }
+@media (min-width: 900px) {
+  .tv-date { font-size: 34px; }
+  .tv-slot-value { font-size: 22px; }
+}
+
 /* ── Cook Mode ───────────────────────────────────── */
 .cookmode-overlay {
   position: fixed; inset: 0; z-index: 600; background: var(--bg);

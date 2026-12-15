@@ -155,6 +155,25 @@ function logRecipeCooked(recipeId, dateISO) {
 }
 function cookCount(recipeId) { return getCookLog().filter(e => e.recipeId === recipeId).length; }
 
+// ── Weekly recap ──────────────────────────────────────────────────────────────
+// Shown on the Today view on Sundays: how many recipes got cooked, and what
+// share of the shopping items added this week actually got checked off.
+// Dismissal is a per-device UI preference, not app data, so it stays out of
+// SYNCED_KEYS / ls and lives in plain localStorage.
+function weeklyRecapStats() {
+  const sinceISO = toISODate(addDays(new Date(), -6));
+  const cookedCount = getCookLog().filter(e => e.date >= sinceISO).length;
+  const itemsThisWeek = getShopping().filter(i => i.addedAt && i.addedAt.slice(0, 10) >= sinceISO);
+  const usedPct = itemsThisWeek.length ? Math.round(100 * itemsThisWeek.filter(i => i.checked).length / itemsThisWeek.length) : null;
+  return { cookedCount, usedPct, itemCount: itemsThisWeek.length };
+}
+function recapDismissedForWeek(weekKey) {
+  try { return localStorage.getItem('mealplanner_recap_dismissed') === weekKey; } catch { return false; }
+}
+function dismissRecapForWeek(weekKey) {
+  try { localStorage.setItem('mealplanner_recap_dismissed', weekKey); } catch {}
+}
+
 // ── Recipe collections ───────────────────────────────────────────────────────
 // Custom folders ("Holiday", "Quick weeknight") on top of tags, for browsing
 // rather than filtering by attribute.
@@ -1665,7 +1684,25 @@ function drawTodayView(content) {
     const shoppingUnchecked = getShopping().filter(i => !i.checked);
     const dateLabel = new Date(todayISO + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
+    // Weekly recap: only on Sundays, once per week (dismissible).
+    const isSunday = new Date(todayISO + 'T00:00:00').getDay() === 0;
+    const recapWeekKey = todayISO; // Sunday's own date uniquely identifies "this week" for dismissal
+    const showRecap = isSunday && !recapDismissedForWeek(recapWeekKey);
+    const recap = showRecap ? weeklyRecapStats() : null;
+
     content.innerHTML = `
+      ${recap ? `
+      <div class="card" id="recap-card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <h2 style="margin:0">📅 Your Week in Review</h2>
+          <button class="remove-row-btn" id="recap-dismiss">&times;</button>
+        </div>
+        <p class="text-dim text-small mt-8">
+          Cooked ${recap.cookedCount} recipe${recap.cookedCount === 1 ? '' : 's'} this week
+          ${recap.usedPct !== null ? ` · Used ${recap.usedPct}% of what you added to the shopping list` : ''}
+        </p>
+      </div>` : ''}
+
       <div class="card">
         <h2>${escapeHtml(dateLabel)}</h2>
         <div id="today-slots">${settings.mealSlots.map(slot => slotRowHtml(todayISO, slot, mealPlan, recipesById, templates, true)).join('')}</div>
@@ -1678,11 +1715,13 @@ function drawTodayView(content) {
         </div>
         ${pantryAlerts.length ? pantryAlerts.map(p => {
           const expiry = expiryInfo(p);
+          const useItUp = expiry.soon ? recipesUsingIngredient(p.ingredientName).slice(0, 2) : [];
           return `
-          <div class="pantry-row">
+          <div class="pantry-row" style="flex-wrap:wrap">
             <div class="name-col"><div class="name">${escapeHtml(p.ingredientName)}</div></div>
             ${p.status === 'low' || p.status === 'out' ? `<span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${p.status}</span>` : ''}
             ${expiry.soon ? `<span class="badge ${expiry.cls === 'expired' ? 'badge-red' : 'badge-amber'}">${expiry.label}</span>` : ''}
+            ${useItUp.length ? `<div class="use-it-up-row">Use it up: ${useItUp.map(r => `<button class="btn btn-ghost btn-sm use-it-up-btn" data-recipe="${r.id}">${escapeHtml(r.title)}</button>`).join('')}</div>` : ''}
           </div>`;
         }).join('') : '<p class="text-dim text-small">Nothing low, out, or expiring soon. 🎉</p>'}
       </div>
@@ -1701,6 +1740,11 @@ function drawTodayView(content) {
     attachSlotRowHandlers(content.querySelector('#today-slots'), draw);
     content.querySelector('#today-goto-pantry').addEventListener('click', () => showTab('pantry'));
     content.querySelector('#today-goto-shopping').addEventListener('click', () => showTab('shopping'));
+    content.querySelector('#recap-dismiss')?.addEventListener('click', () => { dismissRecapForWeek(recapWeekKey); draw(); });
+    content.querySelectorAll('.use-it-up-btn').forEach(btn => btn.addEventListener('click', () => {
+      showTab('recipes');
+      goToRecipeDetail(btn.dataset.recipe);
+    }));
   }
   draw();
 }
@@ -1893,6 +1937,7 @@ function finalizeShoppingList(groups, includedKeys) {
       checked: prev ? prev.checked : false,
       source: 'recipe',
       pantryFlag: status === 'low' ? 'low' : (status === 'out' ? 'out' : null),
+      addedAt: prev?.addedAt || new Date().toISOString(),
     });
   }
   const excluded = groups.size - includedKeys.size;
@@ -2047,7 +2092,7 @@ function renderShoppingTab() {
     const input = content.querySelector('#manual-item-name');
     const name = input.value.trim();
     if (!name) return;
-    const all = getShopping(); all.push({ ingredientName: name, quantity: '', unit: '', checked: false, source: 'manual' }); setShopping(all);
+    const all = getShopping(); all.push({ ingredientName: name, quantity: '', unit: '', checked: false, source: 'manual', addedAt: new Date().toISOString() }); setShopping(all);
     input.value = ''; draw();
   });
   content.querySelector('#manual-item-name').addEventListener('keydown', e => { if (e.key === 'Enter') content.querySelector('#manual-add-btn').click(); });
@@ -2055,7 +2100,7 @@ function renderShoppingTab() {
     openVoiceInput(items => {
       if (!items.length) return;
       const all = getShopping();
-      items.forEach(name => all.push({ ingredientName: name, quantity: '', unit: '', checked: false, source: 'manual' }));
+      items.forEach(name => all.push({ ingredientName: name, quantity: '', unit: '', checked: false, source: 'manual', addedAt: new Date().toISOString() }));
       setShopping(all);
       draw();
       drawSummary(getShopping().filter(i => !i.checked));

@@ -416,6 +416,9 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
   .month-chip { font-size: 8px; }
 }
 
+.use-it-up-row { flex-basis: 100%; font-size: 11.5px; color: var(--text2); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.use-it-up-btn { padding: 4px 10px; min-height: 28px; font-size: 11.5px; }
+
 /* ── Pantry ──────────────────────────────────────── */
 .pantry-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .pantry-row:last-child { border-bottom: none; }

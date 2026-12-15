@@ -1634,6 +1634,7 @@ function slotRowHtml(dateISO, slot, mealPlan, recipesById, templates, isToday) {
     <div class="slot-row ${recipe ? 'filled' : ''} ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
       <div class="slot-label">${escapeHtml(slot)}</div>
       <div class="slot-content">${slotContentHtml(recipe)}</div>
+      ${recipe ? `<button class="btn btn-ghost btn-sm btn-icon" data-cook-recipe="${recipe.id}" title="Cook Mode">👨‍🍳</button>` : ''}
       ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
     </div>`;
 }
@@ -1645,6 +1646,12 @@ function attachSlotRowHandlers(container, onChange) {
     row.querySelector('[data-clear-slot]')?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, null); onChange(); });
     const acceptBtn = row.querySelector('[data-accept-suggestion]');
     acceptBtn?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, acceptBtn.dataset.acceptSuggestion); onChange(); });
+    const cookBtn = row.querySelector('[data-cook-recipe]');
+    cookBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      const recipe = getRecipe(cookBtn.dataset.cookRecipe);
+      if (recipe) openCookMode(recipe, onChange);
+    });
   });
 }
 

@@ -89,6 +89,52 @@ function setIngredientAisle(name, aisle) {
   setAisleMap(map);
 }
 
+// ── Expiration suggestions ───────────────────────────────────────────────────
+// Rough, editable defaults for "how many days from now this probably goes
+// bad," guessed from the item's name — a convenience starting point (e.g.
+// right after a barcode scan), not food-safety guidance. Only perishables
+// get a guess; pantry/household/other items don't spoil on any predictable
+// schedule, so no default is suggested for those.
+const EXPIRY_KEYWORD_DAYS = [
+  // Dairy & eggs
+  ['egg', 28], ['butter', 60], ['sour cream', 14], ['cottage cheese', 7],
+  ['cream cheese', 14], ['half and half', 7], ['shredded cheese', 10],
+  ['cheese', 21], ['yogurt', 14], ['cream', 7], ['milk', 7],
+  // Meat & seafood (fresh, short)
+  ['bacon', 7], ['sausage', 7], ['deli', 5], ['ham', 5],
+  ['ground beef', 2], ['ground turkey', 2], ['chicken', 2], ['turkey', 2],
+  ['steak', 4], ['pork', 4], ['beef', 4], ['lamb', 4],
+  ['shrimp', 2], ['salmon', 2], ['tilapia', 2], ['tuna', 2], ['fish', 2],
+  // Bakery
+  ['tortilla', 14], ['pita', 7], ['bagel', 5], ['bun', 5], ['roll', 5],
+  ['croissant', 3], ['muffin', 4], ['bread', 5],
+  // Produce
+  ['berry', 4], ['berries', 4], ['lettuce', 5], ['spinach', 5], ['kale', 5],
+  ['herb', 5], ['cilantro', 5], ['parsley', 5], ['basil', 5], ['mushroom', 5],
+  ['avocado', 4], ['tomato', 5], ['cucumber', 7], ['pepper', 10], ['broccoli', 7],
+  ['celery', 14], ['carrot', 21], ['lemon', 14], ['lime', 14],
+  ['banana', 5], ['apple', 21], ['potato', 30], ['onion', 30], ['garlic', 60],
+  // Frozen (freezing massively extends shelf life — rough ballpark only)
+  ['frozen', 90], ['ice cream', 60], ['popsicle', 90],
+];
+function suggestExpiryDays(name) {
+  const lower = (name || '').toLowerCase();
+  const hit = EXPIRY_KEYWORD_DAYS.find(([kw]) => lower.includes(kw));
+  if (hit) return hit[1];
+  switch (guessAisle(name)) {
+    case 'dairy': return 10;
+    case 'meat': return 3;
+    case 'bakery': return 6;
+    case 'produce': return 7;
+    case 'frozen': return 90;
+    default: return null;
+  }
+}
+function suggestExpiryDate(name) {
+  const days = suggestExpiryDays(name);
+  return days == null ? null : toISODate(addDays(new Date(), days));
+}
+
 // ── Recurring meal templates ─────────────────────────────────────────────────
 // A day-of-week + meal-slot -> recipe pairing (e.g. "Taco Tuesday") that gets
 // auto-suggested on matching empty slots in the week view.
@@ -982,6 +1028,9 @@ function renderPantryTab() {
   `;
   const listEl = content.querySelector('#pantry-list');
   const STATUSES = ['have', 'low', 'out'];
+  // Set by a successful barcode scan, consumed by the next Add click for a
+  // matching name — gives scanned items a pre-filled expiration guess.
+  let scannedExpirySuggestion = null;
 
   function draw() {
     const items = getPantry().slice().sort((a, b) => a.ingredientName.localeCompare(b.ingredientName));
@@ -1023,7 +1072,10 @@ function renderPantryTab() {
     const input = content.querySelector('#new-pantry-name');
     const name = input.value.trim();
     if (!name) return;
-    savePantryItem({ ingredientName: name, status: 'have', lastUpdated: new Date().toISOString() });
+    const suggestion = scannedExpirySuggestion;
+    scannedExpirySuggestion = null;
+    const expiresOn = (suggestion && suggestion.name === name.toLowerCase()) ? suggestion.date : undefined;
+    savePantryItem({ ingredientName: name, status: 'have', lastUpdated: new Date().toISOString(), ...(expiresOn ? { expiresOn } : {}) });
     input.value = '';
     draw();
   });
@@ -1044,7 +1096,15 @@ function renderPantryTab() {
       const input = content.querySelector('#new-pantry-name');
       input.value = result.found ? result.name : '';
       input.focus();
-      toast(result.found ? `Found: ${result.name}` : 'Barcode not found — type the item name.', result.found ? 'success' : 'error');
+      if (result.found) {
+        const expiresOn = suggestExpiryDate(result.name);
+        scannedExpirySuggestion = expiresOn ? { name: result.name.toLowerCase(), date: expiresOn } : null;
+        const dateLabel = expiresOn ? fmtDateLabel(new Date(expiresOn + 'T00:00:00')) : null;
+        toast(dateLabel ? `Found: ${result.name} — suggested use-by ${dateLabel} (editable after adding)` : `Found: ${result.name}`, 'success');
+      } else {
+        scannedExpirySuggestion = null;
+        toast('Barcode not found — type the item name.', 'error');
+      }
     });
   });
   draw();

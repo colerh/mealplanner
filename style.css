@@ -419,7 +419,12 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
 /* ── Pantry ──────────────────────────────────────── */
 .pantry-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .pantry-row:last-child { border-bottom: none; }
+.pantry-row .name-col { flex: 1; min-width: 0; }
 .pantry-row .name { flex: 1; font-size: 14px; font-weight: 500; }
+.expiry-tag { font-size: 11px; color: var(--text2); cursor: pointer; width: fit-content; margin-top: 1px; }
+.expiry-tag.dim { opacity: .65; }
+.expiry-tag.soon { color: var(--amber); font-weight: 600; }
+.expiry-tag.expired { color: var(--red); font-weight: 600; }
 .status-toggle { display: flex; gap: 5px; }
 .status-toggle button {
   font-size: 10px; font-weight: 700; text-transform: uppercase;

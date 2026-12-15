@@ -129,6 +129,23 @@ function pantryStatus(name) {
   return item ? item.status : null;
 }
 
+// ── Pantry expiration ────────────────────────────────────────────────────────
+function daysUntil(dateStr) {
+  if (!dateStr) return null;
+  const today = new Date(new Date().toDateString());
+  const target = new Date(dateStr + 'T00:00:00');
+  return Math.round((target - today) / 86400000);
+}
+function expiryInfo(item) {
+  if (!item.expiresOn) return { label: '+ Set expiration', cls: 'dim', soon: false };
+  const days = daysUntil(item.expiresOn);
+  const dateLabel = fmtDateLabel(new Date(item.expiresOn + 'T00:00:00'));
+  if (days < 0) return { label: `Expired ${dateLabel}`, cls: 'expired', soon: true };
+  if (days === 0) return { label: 'Expires today', cls: 'soon', soon: true };
+  if (days <= 3) return { label: `Expires in ${days}d`, cls: 'soon', soon: true };
+  return { label: `Expires ${dateLabel}`, cls: '', soon: false };
+}
+
 function setMealPlanEntry(date, mealSlot, recipeId) {
   const all = getMealPlan().filter(e => !(e.date === date && e.mealSlot === mealSlot));
   if (recipeId) all.push({ date, mealSlot, recipeId });
@@ -768,6 +785,28 @@ async function importRecipeFromUrl(url) {
 }
 
 // ── PANTRY ──────────────────────────────────────────────────────────────────
+function openExpiryPicker(name, currentValue, onDone) {
+  openModal(`
+    <h3>Expiration for "${escapeHtml(name)}"</h3>
+    <div class="field"><input type="date" id="expiry-input" value="${currentValue || ''}"></div>
+    <div class="btn-row mt-8">
+      ${currentValue ? '<button class="btn btn-outline flex-1" data-a="clear">Clear</button>' : ''}
+      <button class="btn btn-primary flex-1" data-a="save">Save</button>
+    </div>
+  `, {
+    onMount(modal, close) {
+      const save = expiresOn => {
+        const existing = getPantry().find(p => p.ingredientName.toLowerCase() === name.toLowerCase());
+        savePantryItem({ ...existing, ingredientName: name, expiresOn });
+        close();
+        onDone();
+      };
+      modal.querySelector('[data-a=save]').addEventListener('click', () => save(modal.querySelector('#expiry-input').value || null));
+      modal.querySelector('[data-a=clear]')?.addEventListener('click', () => save(null));
+    },
+  });
+}
+
 function renderPantryTab() {
   const content = document.getElementById('pantry-content');
   content.innerHTML = `
@@ -788,21 +827,32 @@ function renderPantryTab() {
       listEl.innerHTML = `<div class="empty-state"><div class="big">🥫</div>No pantry items yet.<br>Add what you keep stocked so shopping lists can skip it.</div>`;
       return;
     }
-    listEl.innerHTML = `<div class="card">${items.map(item => `
+    listEl.innerHTML = `<div class="card">${items.map(item => {
+      const expiry = expiryInfo(item);
+      return `
       <div class="pantry-row" data-name="${escapeHtml(item.ingredientName)}">
-        <div class="name">${escapeHtml(item.ingredientName)}</div>
+        <div class="name-col">
+          <div class="name">${escapeHtml(item.ingredientName)}</div>
+          <div class="expiry-tag ${expiry.cls}" data-expiry>${expiry.label}</div>
+        </div>
         <div class="status-toggle">${STATUSES.map(s => `<button data-status="${s}" class="${item.status === s ? `active-${s}` : ''}">${s}</button>`).join('')}</div>
         <button class="remove-row-btn" data-remove>&times;</button>
-      </div>`).join('')}</div>`;
+      </div>`;
+    }).join('')}</div>`;
 
     listEl.querySelectorAll('.pantry-row').forEach(row => {
       const name = row.dataset.name;
       row.querySelectorAll('[data-status]').forEach(btn => btn.addEventListener('click', () => {
-        savePantryItem({ ingredientName: name, status: btn.dataset.status, lastUpdated: new Date().toISOString() });
+        const existing = getPantry().find(p => p.ingredientName.toLowerCase() === name.toLowerCase());
+        savePantryItem({ ...existing, ingredientName: name, status: btn.dataset.status, lastUpdated: new Date().toISOString() });
         draw();
       }));
       row.querySelector('[data-remove]').addEventListener('click', async () => {
         if (await confirmDialog(`Remove "${name}" from pantry?`)) { deletePantryItem(name); draw(); }
+      });
+      row.querySelector('[data-expiry]').addEventListener('click', () => {
+        const existing = getPantry().find(p => p.ingredientName.toLowerCase() === name.toLowerCase());
+        openExpiryPicker(name, existing?.expiresOn, draw);
       });
     });
   }
@@ -951,7 +1001,7 @@ function drawTodayView(content) {
     const mealPlan = getMealPlan();
     const recipesById = Object.fromEntries(getRecipes().map(r => [r.id, r]));
     const templates = getMealTemplates();
-    const pantryAlerts = getPantry().filter(p => p.status === 'low' || p.status === 'out');
+    const pantryAlerts = getPantry().filter(p => p.status === 'low' || p.status === 'out' || expiryInfo(p).soon);
     const shoppingUnchecked = getShopping().filter(i => !i.checked);
     const dateLabel = new Date(todayISO + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
@@ -966,11 +1016,15 @@ function drawTodayView(content) {
           <h2 style="margin:0">Pantry Alerts</h2>
           <button class="btn btn-outline btn-sm" id="today-goto-pantry">Pantry &rarr;</button>
         </div>
-        ${pantryAlerts.length ? pantryAlerts.map(p => `
+        ${pantryAlerts.length ? pantryAlerts.map(p => {
+          const expiry = expiryInfo(p);
+          return `
           <div class="pantry-row">
-            <div class="name">${escapeHtml(p.ingredientName)}</div>
-            <span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${p.status}</span>
-          </div>`).join('') : '<p class="text-dim text-small">Nothing low or out. 🎉</p>'}
+            <div class="name-col"><div class="name">${escapeHtml(p.ingredientName)}</div></div>
+            ${p.status === 'low' || p.status === 'out' ? `<span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${p.status}</span>` : ''}
+            ${expiry.soon ? `<span class="badge ${expiry.cls === 'expired' ? 'badge-red' : 'badge-amber'}">${expiry.label}</span>` : ''}
+          </div>`;
+        }).join('') : '<p class="text-dim text-small">Nothing low, out, or expiring soon. 🎉</p>'}
       </div>
 
       <div class="card">

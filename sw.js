@@ -1,4 +1,4 @@
-const CACHE = 'mealplanner-v1';
+const CACHE = 'mealplanner-v2';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.json'];
 
 self.addEventListener('install', e => {
@@ -13,6 +13,11 @@ self.addEventListener('activate', e => {
   );
 });
 
+// Network-first for the app shell: always prefer the live version when
+// online (this app changes often), falling back to the cache only when
+// the network is unreachable. A cache-first strategy here silently served
+// a stale app.js/style.css/index.html indefinitely, since nothing ever
+// forced a refetch once a copy was cached.
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
@@ -20,12 +25,9 @@ self.addEventListener('fetch', e => {
   if (url.pathname.startsWith('/api/')) return;
   if (!url.origin.includes(self.location.origin)) return;
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      const network = fetch(e.request).then(res => {
-        if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
-        return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
+    fetch(e.request).then(res => {
+      if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
+      return res;
+    }).catch(() => caches.match(e.request))
   );
 });

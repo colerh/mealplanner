@@ -896,12 +896,84 @@ function openBarcodeScanner(onResult) {
   });
 }
 
+// ── Voice input ──────────────────────────────────────────────────────────────
+// Hands-free quick-add: rattle off several items in one breath ("milk, eggs,
+// and bread") and each becomes its own item. Built on the native Web Speech
+// API (Chrome/Android + Safari support it; Firefox doesn't) — there's no
+// decent cross-browser polyfill for speech-to-text, so unsupported browsers
+// just get a toast explaining that instead of a fallback.
+function splitVoiceItems(transcript) {
+  return transcript
+    .split(/,| and |\n/gi)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+// Opens a "listening" modal and calls onResult(items[]) once with however
+// many item names were parsed out of the speech (empty array if cancelled
+// without saying anything).
+function openVoiceInput(onResult) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Voice input is not supported in this browser.', 'error'); return; }
+
+  const recognition = new SR();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = navigator.language || 'en-US';
+  let finalTranscript = '';
+  let done = false;
+
+  openModal(`
+    <h3>🎤 Voice Input</h3>
+    <p class="text-dim text-small" id="voice-status">Listening — say item names, separated by "and" or a short pause.</p>
+    <div class="card" id="voice-transcript" style="min-height:48px;font-size:14px">…</div>
+    <div class="btn-row mt-8">
+      <button class="btn btn-outline flex-1" data-a="cancel">Cancel</button>
+      <button class="btn btn-primary flex-1" data-a="done">Done</button>
+    </div>
+  `, {
+    onMount(modal, close) {
+      const statusEl = modal.querySelector('#voice-status');
+      const transcriptEl = modal.querySelector('#voice-transcript');
+      function finish(commit) {
+        if (done) return;
+        done = true;
+        try { recognition.stop(); } catch {}
+        close();
+        onResult(commit ? splitVoiceItems(finalTranscript) : []);
+      }
+      modal.querySelector('[data-a=cancel]').addEventListener('click', () => finish(false));
+      modal.querySelector('[data-a=done]').addEventListener('click', () => finish(true));
+      // Backdrop-click also closes this modal (generic openModal behavior) —
+      // treat that as "done" so speech already captured isn't thrown away.
+      modal.parentElement.addEventListener('click', e => { if (e.target === modal.parentElement) finish(true); });
+
+      recognition.onresult = e => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const piece = e.results[i][0].transcript;
+          if (e.results[i].isFinal) finalTranscript += piece + ' ';
+          else interim += piece;
+        }
+        transcriptEl.textContent = (finalTranscript + interim).trim() || '…';
+      };
+      recognition.onerror = e => {
+        if (e.error === 'no-speech') return;
+        statusEl.textContent = e.error === 'not-allowed' ? 'Microphone permission denied.' : `Voice input error: ${e.error}`;
+        if (e.error === 'not-allowed' || e.error === 'audio-capture') finish(true);
+      };
+      recognition.onend = () => { if (!done) finish(true); };
+      try { recognition.start(); } catch { statusEl.textContent = 'Could not start the microphone.'; }
+    },
+  });
+}
+
 function renderPantryTab() {
   const content = document.getElementById('pantry-content');
   content.innerHTML = `
     <div class="card">
       <div class="field-row" style="align-items:flex-end">
         <div class="field flex-1"><label>Add item</label><input type="text" id="new-pantry-name" placeholder="e.g. olive oil"></div>
+        <button class="btn btn-outline" id="voice-add-pantry-btn" style="margin-bottom:12px" title="Add by voice">🎤</button>
         <button class="btn btn-primary" id="add-pantry-btn" style="margin-bottom:12px">Add</button>
       </div>
       <button class="btn btn-outline btn-block" id="scan-barcode-btn">📷 Scan Barcode</button>
@@ -956,6 +1028,14 @@ function renderPantryTab() {
     draw();
   });
   content.querySelector('#new-pantry-name').addEventListener('keydown', e => { if (e.key === 'Enter') content.querySelector('#add-pantry-btn').click(); });
+  content.querySelector('#voice-add-pantry-btn').addEventListener('click', () => {
+    openVoiceInput(items => {
+      if (!items.length) return;
+      items.forEach(name => savePantryItem({ ingredientName: name, status: 'have', lastUpdated: new Date().toISOString() }));
+      draw();
+      toast(`Added ${items.length} item${items.length > 1 ? 's' : ''}.`, 'success');
+    });
+  });
   content.querySelector('#scan-barcode-btn').addEventListener('click', () => {
     openBarcodeScanner(async code => {
       if (!code) return;
@@ -1391,6 +1471,7 @@ function renderShoppingTab() {
     <div class="card">
       <div class="field-row" style="align-items:flex-end">
         <div class="field flex-1"><label>Add item</label><input type="text" id="manual-item-name" placeholder="e.g. paper towels"></div>
+        <button class="btn btn-outline" id="voice-add-shop-btn" style="margin-bottom:12px" title="Add by voice">🎤</button>
         <button class="btn btn-primary" id="manual-add-btn" style="margin-bottom:12px">Add</button>
       </div>
     </div>
@@ -1491,6 +1572,17 @@ function renderShoppingTab() {
     input.value = ''; draw();
   });
   content.querySelector('#manual-item-name').addEventListener('keydown', e => { if (e.key === 'Enter') content.querySelector('#manual-add-btn').click(); });
+  content.querySelector('#voice-add-shop-btn').addEventListener('click', () => {
+    openVoiceInput(items => {
+      if (!items.length) return;
+      const all = getShopping();
+      items.forEach(name => all.push({ ingredientName: name, quantity: '', unit: '', checked: false, source: 'manual' }));
+      setShopping(all);
+      draw();
+      drawSummary(getShopping().filter(i => !i.checked));
+      toast(`Added ${items.length} item${items.length > 1 ? 's' : ''}.`, 'success');
+    });
+  });
   content.querySelector('#clear-checked-btn').addEventListener('click', async () => {
     if (await confirmDialog('Remove all checked items?')) { setShopping(getShopping().filter(i => !i.checked)); draw(); }
   });

@@ -807,6 +807,95 @@ function openExpiryPicker(name, currentValue, onDone) {
   });
 }
 
+// ── Barcode scanning ─────────────────────────────────────────────────────────
+// Loaded lazily (only when the user taps "Scan Barcode") from a CDN, so
+// everyone else's page load isn't slowed down by a library most loads never
+// use. html5-qrcode wraps getUserMedia + decoding and works on both
+// Chrome/Android and iOS Safari, unlike the native BarcodeDetector API
+// (Chrome/Android only).
+let html5QrcodeLibPromise = null;
+function loadHtml5Qrcode() {
+  if (window.Html5Qrcode) return Promise.resolve();
+  if (html5QrcodeLibPromise) return html5QrcodeLibPromise;
+  html5QrcodeLibPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+    script.onload = resolve;
+    script.onerror = () => { html5QrcodeLibPromise = null; reject(new Error('Could not load the scanner library.')); };
+    document.head.appendChild(script);
+  });
+  return html5QrcodeLibPromise;
+}
+
+async function lookupBarcode(code) {
+  try {
+    const res = await fetch(`/api/barcode-lookup?code=${encodeURIComponent(code)}`);
+    if (!res.ok) return { found: false };
+    return await res.json();
+  } catch {
+    return { found: false };
+  }
+}
+
+// Opens a camera scanner with a manual-entry fallback (camera access can
+// fail or just be awkward for a damaged/low-contrast barcode), and calls
+// onResult(code) exactly once with whatever barcode was obtained.
+function openBarcodeScanner(onResult) {
+  openModal(`
+    <h3>Scan Barcode</h3>
+    <div id="scanner-region" style="width:100%;min-height:220px;border-radius:var(--radius-sm);overflow:hidden;background:#000"></div>
+    <p class="text-dim text-small mt-8" id="scanner-status">Starting camera...</p>
+    <div class="field-row mt-8">
+      <div class="field flex-1"><input type="text" id="manual-barcode-input" placeholder="Or type the barcode number" inputmode="numeric"></div>
+      <button class="btn btn-outline" id="manual-barcode-btn">Look Up</button>
+    </div>
+    <button class="btn btn-outline btn-block mt-8" data-a="cancel">Cancel</button>
+  `, {
+    async onMount(modal, close) {
+      const statusEl = modal.querySelector('#scanner-status');
+      let scanner = null;
+      let done = false;
+      async function finish(code) {
+        if (done) return;
+        done = true;
+        if (scanner) { try { await scanner.stop(); } catch {} }
+        close();
+        onResult(code);
+      }
+      modal.querySelector('[data-a=cancel]').addEventListener('click', () => finish(null));
+      // Backdrop-click also closes this modal (generic openModal behavior) —
+      // make sure that path stops the camera stream too, not just removes the DOM.
+      modal.parentElement.addEventListener('click', e => { if (e.target === modal.parentElement) finish(null); });
+      modal.querySelector('#manual-barcode-btn').addEventListener('click', () => {
+        const val = modal.querySelector('#manual-barcode-input').value.trim();
+        if (val) finish(val);
+      });
+      modal.querySelector('#manual-barcode-input').addEventListener('keydown', e => { if (e.key === 'Enter') modal.querySelector('#manual-barcode-btn').click(); });
+
+      try {
+        await loadHtml5Qrcode();
+        if (done) return;
+        scanner = new Html5Qrcode('scanner-region', {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+          ],
+          verbose: false,
+        });
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 260, height: 130 } },
+          decodedText => finish(decodedText),
+          () => {},
+        );
+        if (!done) statusEl.textContent = 'Point your camera at the barcode.';
+      } catch (err) {
+        statusEl.textContent = `Camera unavailable${err?.message ? ` (${err.message})` : ''} — type the barcode number instead.`;
+      }
+    },
+  });
+}
+
 function renderPantryTab() {
   const content = document.getElementById('pantry-content');
   content.innerHTML = `
@@ -815,6 +904,7 @@ function renderPantryTab() {
         <div class="field flex-1"><label>Add item</label><input type="text" id="new-pantry-name" placeholder="e.g. olive oil"></div>
         <button class="btn btn-primary" id="add-pantry-btn" style="margin-bottom:12px">Add</button>
       </div>
+      <button class="btn btn-outline btn-block" id="scan-barcode-btn">📷 Scan Barcode</button>
     </div>
     <div id="pantry-list"></div>
   `;
@@ -866,6 +956,17 @@ function renderPantryTab() {
     draw();
   });
   content.querySelector('#new-pantry-name').addEventListener('keydown', e => { if (e.key === 'Enter') content.querySelector('#add-pantry-btn').click(); });
+  content.querySelector('#scan-barcode-btn').addEventListener('click', () => {
+    openBarcodeScanner(async code => {
+      if (!code) return;
+      toast('Looking up barcode…');
+      const result = await lookupBarcode(code);
+      const input = content.querySelector('#new-pantry-name');
+      input.value = result.found ? result.name : '';
+      input.focus();
+      toast(result.found ? `Found: ${result.name}` : 'Barcode not found — type the item name.', result.found ? 'success' : 'error');
+    });
+  });
   draw();
 }
 

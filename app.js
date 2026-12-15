@@ -16,7 +16,7 @@ function svgI(name, size = 16, color = 'currentColor') {
 // tokens and the per-device theme are deliberately excluded — tokens because
 // the sync store has no real access control, theme because it's a per-device
 // preference, not app data.
-const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings']);
+const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates']);
 let suppressSyncPush = false;
 let syncDirty = false; // true when this device has local edits not yet pushed
 
@@ -43,6 +43,58 @@ const setKrogerTokens  = v  => ls.set('mealplanner_kroger_tokens', v);
 const clearKrogerTokens = () => localStorage.removeItem('mealplanner_kroger_tokens');
 const getKrogerAppToken = () => ls.get('mealplanner_kroger_app_token');
 const setKrogerAppToken = v  => ls.set('mealplanner_kroger_app_token', v);
+
+// ── Aisle / section grouping ─────────────────────────────────────────────────
+// Store-agnostic (not tied to any one retailer's catalog). A learned map of
+// ingredient name -> aisle key is kept so the app gets smarter about your
+// shopping list layout over time instead of needing a live store catalog.
+const AISLE_ORDER = ['produce', 'dairy', 'meat', 'bakery', 'frozen', 'pantry', 'beverages', 'household', 'other'];
+const AISLE_LABELS = {
+  produce: '🥦 Produce', dairy: '🥛 Dairy & Eggs', meat: '🥩 Meat & Seafood',
+  bakery: '🍞 Bakery', frozen: '🧊 Frozen', pantry: '🥫 Pantry',
+  beverages: '🥤 Beverages', household: '🧻 Household', other: '🏷️ Other',
+};
+const AISLE_KEYWORDS = {
+  produce: ['lettuce', 'spinach', 'kale', 'apple', 'banana', 'onion', 'garlic', 'potato', 'tomato', 'carrot', 'pepper', 'cucumber', 'avocado', 'lemon', 'lime', 'broccoli', 'celery', 'mushroom', 'berry', 'berries', 'fruit', 'vegetable', 'herb', 'cilantro', 'parsley', 'basil', 'ginger'],
+  dairy: ['milk', 'cheese', 'yogurt', 'butter', 'cream', 'egg', 'sour cream', 'half and half', 'cottage cheese'],
+  meat: ['chicken', 'beef', 'pork', 'turkey', 'bacon', 'sausage', 'steak', 'ground beef', 'fish', 'salmon', 'shrimp', 'tilapia', 'tuna', 'ham', 'lamb'],
+  bakery: ['bread', 'bagel', 'bun', 'roll', 'tortilla', 'baguette', 'muffin', 'croissant', 'pita'],
+  frozen: ['frozen', 'ice cream', 'popsicle'],
+  beverages: ['soda', 'juice', 'water', 'coffee', 'tea', 'wine', 'beer', 'sparkling'],
+  household: ['paper towel', 'napkin', 'toilet paper', 'detergent', 'soap', 'trash bag', 'foil', 'plastic wrap', 'dish soap', 'sponge', 'cleaner'],
+  pantry: ['flour', 'sugar', 'rice', 'pasta', 'bean', 'oil', 'vinegar', 'sauce', 'spice', 'salt', 'pepper', 'cereal', 'oats', 'can ', 'canned', 'broth', 'stock', 'nut', 'honey', 'syrup', 'baking'],
+};
+function guessAisle(name) {
+  const lower = (name || '').toLowerCase();
+  for (const aisle of AISLE_ORDER) {
+    const words = AISLE_KEYWORDS[aisle];
+    if (words && words.some(w => lower.includes(w))) return aisle;
+  }
+  return 'other';
+}
+const getAisleMap = () => ls.get('mealplanner_aisleMap') || {};
+const setAisleMap = v => ls.set('mealplanner_aisleMap', v);
+function resolveAisle(name) {
+  const key = normalizeIngredientName(name);
+  const map = getAisleMap();
+  if (map[key]) return map[key];
+  const guess = guessAisle(name);
+  map[key] = guess;
+  setAisleMap(map);
+  return guess;
+}
+function setIngredientAisle(name, aisle) {
+  const map = getAisleMap();
+  map[normalizeIngredientName(name)] = aisle;
+  setAisleMap(map);
+}
+
+// ── Recurring meal templates ─────────────────────────────────────────────────
+// A day-of-week + meal-slot -> recipe pairing (e.g. "Taco Tuesday") that gets
+// auto-suggested on matching empty slots in the week view.
+const DOW_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const getMealTemplates = () => ls.get('mealplanner_mealTemplates') || [];
+const setMealTemplates = v => ls.set('mealplanner_mealTemplates', v);
 
 function uuid() {
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -774,7 +826,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ── PLAN (weekly calendar + month overview) ─────────────────────────────────
-let planViewMode = 'week';
+let planViewMode = 'today';
 let planAnchor = getTodayStr();
 let monthAnchor = getTodayStr();
 
@@ -827,6 +879,44 @@ function slotContentHtml(recipe) {
     </div>`;
 }
 
+// Renders one meal-slot row for a given date — filled, empty, or a
+// recurring-template suggestion — shared by the week view, the today view,
+// and the month view's day-edit modal so all three stay in sync.
+function slotRowHtml(dateISO, slot, mealPlan, recipesById, templates, isToday) {
+  const entry = mealPlan.find(e => e.date === dateISO && e.mealSlot === slot);
+  const recipe = entry ? recipesById[entry.recipeId] : null;
+  const dow = new Date(dateISO + 'T00:00:00').getDay();
+  const suggestion = !recipe ? templates.find(t => t.dayOfWeek === dow && t.mealSlot === slot) : null;
+  const suggestedRecipe = suggestion ? recipesById[suggestion.recipeId] : null;
+  if (suggestedRecipe) {
+    return `
+      <div class="slot-row suggested ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
+        <div class="slot-label">${escapeHtml(slot)}</div>
+        <div class="slot-suggest-col">
+          <div class="suggested-tag">💡 Suggested</div>
+          <div class="slot-content">${slotContentHtml(suggestedRecipe)}</div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-accept-suggestion="${suggestedRecipe.id}">Use</button>
+      </div>`;
+  }
+  return `
+    <div class="slot-row ${recipe ? 'filled' : ''} ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
+      <div class="slot-label">${escapeHtml(slot)}</div>
+      <div class="slot-content">${slotContentHtml(recipe)}</div>
+      ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
+    </div>`;
+}
+function attachSlotRowHandlers(container, onChange) {
+  container.querySelectorAll('.slot-row').forEach(row => {
+    row.querySelector('.slot-content').addEventListener('click', () => {
+      pickRecipeModal(recipeId => { setMealPlanEntry(row.dataset.date, row.dataset.slot, recipeId); onChange(); });
+    });
+    row.querySelector('[data-clear-slot]')?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, null); onChange(); });
+    const acceptBtn = row.querySelector('[data-accept-suggestion]');
+    acceptBtn?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, acceptBtn.dataset.acceptSuggestion); onChange(); });
+  });
+}
+
 // Shared day-editor used by both the month view (tap a day) and could be
 // reused anywhere else a single day's slots need editing.
 function openDayMealsModal(dateISO) {
@@ -842,31 +932,63 @@ function openDayMealsModal(dateISO) {
         const settings = getSettings();
         const mealPlan = getMealPlan();
         const recipesById = Object.fromEntries(getRecipes().map(r => [r.id, r]));
-        listEl.innerHTML = settings.mealSlots.map(slot => {
-          const entry = mealPlan.find(e => e.date === dateISO && e.mealSlot === slot);
-          const recipe = entry ? recipesById[entry.recipeId] : null;
-          return `
-            <div class="slot-row ${recipe ? 'filled' : ''}" data-slot="${slot}">
-              <div class="slot-label">${escapeHtml(slot)}</div>
-              <div class="slot-content">${slotContentHtml(recipe)}</div>
-              ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
-            </div>`;
-        }).join('');
-        listEl.querySelectorAll('.slot-row').forEach(row => {
-          row.querySelector('.slot-content').addEventListener('click', () => {
-            pickRecipeModal(recipeId => { setMealPlanEntry(dateISO, row.dataset.slot, recipeId); draw(); renderPlanTab(); });
-          });
-          row.querySelector('[data-clear-slot]')?.addEventListener('click', e => {
-            e.stopPropagation();
-            setMealPlanEntry(dateISO, row.dataset.slot, null);
-            draw(); renderPlanTab();
-          });
-        });
+        const templates = getMealTemplates();
+        listEl.innerHTML = settings.mealSlots.map(slot => slotRowHtml(dateISO, slot, mealPlan, recipesById, templates, dateISO === getTodayStr())).join('');
+        attachSlotRowHandlers(listEl, () => { draw(); renderPlanTab(); });
       }
       draw();
       modal.querySelector('[data-a=close]').addEventListener('click', close);
     },
   });
+}
+
+// Landing view: today's meal slots, pantry alerts, and shopping-list count —
+// so opening the app doesn't always mean seeing the full week/month first.
+function drawTodayView(content) {
+  function draw() {
+    const settings = getSettings();
+    const todayISO = getTodayStr();
+    const mealPlan = getMealPlan();
+    const recipesById = Object.fromEntries(getRecipes().map(r => [r.id, r]));
+    const templates = getMealTemplates();
+    const pantryAlerts = getPantry().filter(p => p.status === 'low' || p.status === 'out');
+    const shoppingUnchecked = getShopping().filter(i => !i.checked);
+    const dateLabel = new Date(todayISO + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+    content.innerHTML = `
+      <div class="card">
+        <h2>${escapeHtml(dateLabel)}</h2>
+        <div id="today-slots">${settings.mealSlots.map(slot => slotRowHtml(todayISO, slot, mealPlan, recipesById, templates, true)).join('')}</div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <h2 style="margin:0">Pantry Alerts</h2>
+          <button class="btn btn-outline btn-sm" id="today-goto-pantry">Pantry &rarr;</button>
+        </div>
+        ${pantryAlerts.length ? pantryAlerts.map(p => `
+          <div class="pantry-row">
+            <div class="name">${escapeHtml(p.ingredientName)}</div>
+            <span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${p.status}</span>
+          </div>`).join('') : '<p class="text-dim text-small">Nothing low or out. 🎉</p>'}
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <h2 style="margin:0">Shopping List</h2>
+            <p class="text-dim text-small mt-8">${shoppingUnchecked.length} item${shoppingUnchecked.length === 1 ? '' : 's'} to get</p>
+          </div>
+          <button class="btn btn-outline btn-sm" id="today-goto-shopping">Shop &rarr;</button>
+        </div>
+      </div>
+    `;
+
+    attachSlotRowHandlers(content.querySelector('#today-slots'), draw);
+    content.querySelector('#today-goto-pantry').addEventListener('click', () => showTab('pantry'));
+    content.querySelector('#today-goto-shopping').addEventListener('click', () => showTab('shopping'));
+  }
+  draw();
 }
 
 function drawWeekView(content) {
@@ -885,36 +1007,24 @@ function drawWeekView(content) {
       </div>
       <div id="days"></div>
       <div class="btn-row">
+        <button class="btn btn-outline btn-sm" id="repeat-last-week">Repeat Last Week</button>
         <button class="btn btn-danger btn-sm" id="clear-week">Clear Week</button>
-        <button class="btn btn-primary flex-1" id="gen-shopping">Generate Shopping List</button>
       </div>
+      <button class="btn btn-primary btn-block mt-8" id="gen-shopping">Generate Shopping List</button>
     `;
 
+    const templates = getMealTemplates();
     content.querySelector('#days').innerHTML = dates.map(date => {
       const dateISO = toISODate(date);
       const isToday = dateISO === getTodayStr();
       return `
         <div class="day-col">
           <div class="day-label"><span>${fmtDayLabel(date)} <span class="date-num">${fmtDateLabel(date)}</span></span>${isToday ? '<span class="today-marker">TODAY</span>' : ''}</div>
-          ${settings.mealSlots.map(slot => {
-            const entry = mealPlan.find(e => e.date === dateISO && e.mealSlot === slot);
-            const recipe = entry ? recipesById[entry.recipeId] : null;
-            return `
-              <div class="slot-row ${recipe ? 'filled' : ''} ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
-                <div class="slot-label">${escapeHtml(slot)}</div>
-                <div class="slot-content">${slotContentHtml(recipe)}</div>
-                ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
-              </div>`;
-          }).join('')}
+          ${settings.mealSlots.map(slot => slotRowHtml(dateISO, slot, mealPlan, recipesById, templates, isToday)).join('')}
         </div>`;
     }).join('');
 
-    content.querySelectorAll('.slot-row').forEach(row => {
-      row.querySelector('.slot-content').addEventListener('click', () => {
-        pickRecipeModal(recipeId => { setMealPlanEntry(row.dataset.date, row.dataset.slot, recipeId); draw(); });
-      });
-      row.querySelector('[data-clear-slot]')?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, null); draw(); });
-    });
+    attachSlotRowHandlers(content.querySelector('#days'), draw);
 
     content.querySelector('#prev-week').addEventListener('click', () => { planAnchor = toISODate(addDays(dates[0], -7)); draw(); });
     content.querySelector('#next-week').addEventListener('click', () => { planAnchor = toISODate(addDays(dates[0], 7)); draw(); });
@@ -924,6 +1034,21 @@ function drawWeekView(content) {
         setMealPlan(getMealPlan().filter(e => !set.has(e.date)));
         draw();
       }
+    });
+    content.querySelector('#repeat-last-week').addEventListener('click', async () => {
+      const prevDates = dates.map(d => toISODate(addDays(d, -7)));
+      const prevPlan = getMealPlan().filter(e => prevDates.includes(e.date));
+      if (!prevPlan.length) { toast('No meals planned last week to repeat.', 'error'); return; }
+      if (!(await confirmDialog('Copy last week’s plan into this week? This overwrites any matching slots.'))) return;
+      dates.forEach((date, i) => {
+        const prevDateISO = prevDates[i];
+        settings.mealSlots.forEach(slot => {
+          const prevEntry = prevPlan.find(e => e.date === prevDateISO && e.mealSlot === slot);
+          if (prevEntry) setMealPlanEntry(toISODate(date), slot, prevEntry.recipeId);
+        });
+      });
+      draw();
+      toast('Copied last week’s plan.', 'success');
     });
     content.querySelector('#gen-shopping').addEventListener('click', () => {
       generateShoppingListFromDates(dates.map(toISODate));
@@ -990,6 +1115,7 @@ function renderPlanTab() {
   const content = document.getElementById('plan-content');
   content.innerHTML = `
     <div class="toggle-group">
+      <button class="toggle-btn ${planViewMode === 'today' ? 'active' : ''}" data-view="today">Today</button>
       <button class="toggle-btn ${planViewMode === 'week' ? 'active' : ''}" data-view="week">Week</button>
       <button class="toggle-btn ${planViewMode === 'month' ? 'active' : ''}" data-view="month">Month</button>
     </div>
@@ -1001,6 +1127,7 @@ function renderPlanTab() {
   }));
   const viewEl = content.querySelector('#plan-view');
   if (planViewMode === 'month') drawMonthView(viewEl);
+  else if (planViewMode === 'today') drawTodayView(viewEl);
   else drawWeekView(viewEl);
 }
 
@@ -1114,6 +1241,7 @@ function renderShoppingTab() {
     </div>
     <div class="btn-row" style="margin-bottom:8px">
       <button class="btn btn-outline btn-sm" id="clear-checked-btn">Clear Checked</button>
+      <button class="btn btn-outline btn-sm" id="share-list-btn">Share</button>
       <button class="btn btn-outline btn-sm flex-1" id="estimate-cost-btn">Estimate Cost</button>
     </div>
     <div id="estimate-summary"></div>
@@ -1138,6 +1266,9 @@ function renderShoppingTab() {
       </div>`;
   }
 
+  function toggleAt(idx) { const all = getShopping(); all[idx].checked = !all[idx].checked; setShopping(all); draw(); drawSummary(getShopping().filter(i => !i.checked)); }
+  function removeAt(idx) { const all = getShopping(); all.splice(idx, 1); setShopping(all); draw(); drawSummary(getShopping().filter(i => !i.checked)); }
+
   function draw() {
     const current = getShopping();
     if (!current.length) {
@@ -1149,24 +1280,50 @@ function renderShoppingTab() {
     const checked = current.filter(i => i.checked);
     const estimate = (connected && settings.krogerLocationId) ? computeEstimateSummary(unchecked, settings.krogerLocationId) : null;
     const row = item => {
+      const idx = current.indexOf(item);
       const price = estimate?.priceByName.get(normalizeIngredientName(item.ingredientName));
+      const aisle = resolveAisle(item.ingredientName);
       return `
-      <div class="shop-row ${item.checked ? 'checked' : ''}" data-idx="${current.indexOf(item)}">
-        <div class="checkbox" data-toggle>${item.checked ? svgI('check', 13, '#0f1117') : ''}</div>
-        <div class="item-qty">${escapeHtml(item.quantity || '')}</div>
-        <div class="item-name">${escapeHtml(item.ingredientName)} ${item.pantryFlag === 'low' ? '<span class="badge badge-amber">low</span>' : ''}</div>
-        ${price !== undefined ? `<span class="badge badge-green">$${price.toFixed(2)}</span>` : ''}
-        <button class="remove-row-btn" data-remove>&times;</button>
+      <div class="shop-row-wrap">
+        <div class="shop-row-actions">
+          <div class="swipe-action check-action">${svgI('check', 18, '#fff')}</div>
+          <div class="swipe-action delete-action">${svgI('x', 18, '#fff')}</div>
+        </div>
+        <div class="shop-row ${item.checked ? 'checked' : ''}" data-idx="${idx}">
+          <div class="checkbox" data-toggle>${item.checked ? svgI('check', 13, '#0f1117') : ''}</div>
+          <div class="item-qty">${escapeHtml(item.quantity || '')}</div>
+          <div class="item-main">
+            <div class="item-name">${escapeHtml(item.ingredientName)} ${item.pantryFlag === 'low' ? '<span class="badge badge-amber">low</span>' : ''}</div>
+            <div class="item-aisle-tag" data-aisle data-name="${escapeHtml(item.ingredientName)}" data-aisle-val="${aisle}">${AISLE_LABELS[aisle]}</div>
+          </div>
+          ${price !== undefined ? `<span class="badge badge-green">$${price.toFixed(2)}</span>` : ''}
+          <button class="remove-row-btn" data-remove>&times;</button>
+        </div>
       </div>`;
     };
+    function aisleGroupsHtml(items) {
+      const buckets = new Map();
+      items.forEach(item => {
+        const aisle = resolveAisle(item.ingredientName);
+        if (!buckets.has(aisle)) buckets.set(aisle, []);
+        buckets.get(aisle).push(item);
+      });
+      return AISLE_ORDER.filter(a => buckets.has(a)).map(aisle =>
+        `<div class="aisle-title">${AISLE_LABELS[aisle]}</div><div class="card">${buckets.get(aisle).map(row).join('')}</div>`
+      ).join('');
+    }
     listEl.innerHTML = `
-      ${unchecked.length ? `<div class="shop-group-title">To Get (${unchecked.length})</div><div class="card">${unchecked.map(row).join('')}</div>` : ''}
+      ${unchecked.length ? `<div class="shop-group-title">To Get (${unchecked.length})</div>${aisleGroupsHtml(unchecked)}` : ''}
       ${checked.length ? `<div class="shop-group-title">Checked (${checked.length})</div><div class="card">${checked.map(row).join('')}</div>` : ''}
     `;
     listEl.querySelectorAll('.shop-row').forEach(rowEl => {
       const idx = Number(rowEl.dataset.idx);
-      rowEl.querySelector('[data-toggle]').addEventListener('click', () => { const all = getShopping(); all[idx].checked = !all[idx].checked; setShopping(all); draw(); drawSummary(getShopping().filter(i => !i.checked)); });
-      rowEl.querySelector('[data-remove]').addEventListener('click', () => { const all = getShopping(); all.splice(idx, 1); setShopping(all); draw(); drawSummary(getShopping().filter(i => !i.checked)); });
+      rowEl.querySelector('[data-toggle]').addEventListener('click', () => toggleAt(idx));
+      rowEl.querySelector('[data-remove]').addEventListener('click', () => removeAt(idx));
+      attachSwipeActions(rowEl, { onCheck: () => toggleAt(idx), onDelete: () => removeAt(idx) });
+    });
+    listEl.querySelectorAll('[data-aisle]').forEach(tagEl => {
+      tagEl.addEventListener('click', () => openAislePicker(tagEl.dataset.name, tagEl.dataset.aisleVal, () => { draw(); }));
     });
     drawSummary(unchecked);
   }
@@ -1184,7 +1341,81 @@ function renderShoppingTab() {
   });
   content.querySelector('#estimate-cost-btn').addEventListener('click', estimateShoppingCost);
   content.querySelector('#send-kroger-btn').addEventListener('click', openKrogerReview);
+  content.querySelector('#share-list-btn').addEventListener('click', shareShoppingList);
   draw();
+}
+
+// Swipe-left-to-delete / swipe-right-to-check on a shopping row. A full
+// swipe past the threshold commits immediately on release (the background
+// icon is feedback during the drag, not a separate tap target); a partial
+// swipe just springs back.
+function attachSwipeActions(rowEl, { onCheck, onDelete }) {
+  const THRESH = 64;
+  let startX = 0, startY = 0, dx = 0, dragging = false, decided = false;
+  rowEl.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    startX = t.clientX; startY = t.clientY; dx = 0; dragging = true; decided = false;
+    rowEl.style.transition = 'none';
+  }, { passive: true });
+  rowEl.addEventListener('touchmove', e => {
+    if (!dragging) return;
+    const t = e.touches[0];
+    const diffX = t.clientX - startX, diffY = t.clientY - startY;
+    if (!decided) {
+      if (Math.abs(diffX) < 6 && Math.abs(diffY) < 6) return;
+      decided = true;
+      if (Math.abs(diffY) > Math.abs(diffX)) { dragging = false; return; }
+    }
+    dx = Math.max(-96, Math.min(96, diffX));
+    rowEl.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  rowEl.addEventListener('touchend', () => {
+    if (!dragging) return;
+    dragging = false;
+    rowEl.style.transition = 'transform .18s ease';
+    if (dx <= -THRESH) { onDelete(); return; }
+    if (dx >= THRESH) { onCheck(); return; }
+    rowEl.style.transform = 'translateX(0)';
+  });
+}
+
+function openAislePicker(name, currentAisle, onDone) {
+  openModal(`
+    <h3>Aisle for "${escapeHtml(name)}"</h3>
+    <p class="text-dim text-small" style="margin-bottom:10px">Remembered for this item from now on.</p>
+    <div class="aisle-picker-grid">
+      ${AISLE_ORDER.map(a => `<button class="aisle-pick-btn ${a === currentAisle ? 'active' : ''}" data-a="${a}">${AISLE_LABELS[a]}</button>`).join('')}
+    </div>
+  `, {
+    onMount(modal, close) {
+      modal.querySelectorAll('.aisle-pick-btn').forEach(btn => {
+        btn.addEventListener('click', () => { setIngredientAisle(name, btn.dataset.a); close(); onDone(); });
+      });
+    },
+  });
+}
+
+async function shareShoppingList() {
+  const unchecked = getShopping().filter(i => !i.checked);
+  if (!unchecked.length) { toast('Nothing to share — your To Get list is empty.', 'error'); return; }
+  const buckets = new Map();
+  unchecked.forEach(item => {
+    const aisle = resolveAisle(item.ingredientName);
+    if (!buckets.has(aisle)) buckets.set(aisle, []);
+    buckets.get(aisle).push(item);
+  });
+  const lines = ['Shopping List:'];
+  AISLE_ORDER.filter(a => buckets.has(a)).forEach(aisle => {
+    lines.push('', AISLE_LABELS[aisle]);
+    buckets.get(aisle).forEach(i => lines.push(`- ${i.quantity ? i.quantity + ' ' : ''}${i.ingredientName}`));
+  });
+  const text = lines.join('\n');
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Shopping List', text }); } catch { /* user cancelled */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(text); toast('List copied to clipboard', 'success'); }
+  catch { toast('Could not share or copy the list.', 'error'); }
 }
 
 // ── KROGER (OAuth2 + PKCE, Product Compact API, Cart API) ──────────────────
@@ -1526,6 +1757,13 @@ function renderSettingsTab() {
     </div>
 
     <div class="card">
+      <h2>Recurring Meals</h2>
+      <p class="text-dim text-small" style="margin-bottom:10px">Set a recipe to auto-suggest on a given day of the week (like "Taco Tuesday") — it shows up as a one-tap suggestion on empty slots in the Week view.</p>
+      <div id="meal-templates-list"></div>
+      <button class="btn btn-outline btn-sm mt-8" id="add-template-btn">+ Add Recurring Meal</button>
+    </div>
+
+    <div class="card">
       <h2>Kroger Integration</h2>
       <div class="kroger-status ${connected ? 'connected' : 'disconnected'}">${connected ? '● Connected' : '○ Not connected'}</div>
       ${connected ? '<button class="btn btn-danger btn-sm" id="kroger-disconnect-btn">Disconnect</button>' : '<button class="btn btn-primary btn-sm" id="kroger-connect-btn">Connect Kroger Account</button>'}
@@ -1574,6 +1812,51 @@ function renderSettingsTab() {
     if (!slots.length) { toast('Enter at least one meal slot.', 'error'); return; }
     setSettings({ ...getSettings(), mealSlots: slots });
     toast('Saved.', 'success');
+  });
+
+  function drawTemplates() {
+    const templates = getMealTemplates();
+    const recipesById = Object.fromEntries(getRecipes().map(r => [r.id, r]));
+    const listEl = content.querySelector('#meal-templates-list');
+    if (!templates.length) { listEl.innerHTML = '<p class="text-dim text-small">None yet.</p>'; return; }
+    listEl.innerHTML = templates.map(t => `
+      <div class="pantry-row" data-id="${t.id}">
+        <div class="name">${DOW_LABELS[t.dayOfWeek]} · ${escapeHtml(t.mealSlot)} · ${escapeHtml(recipesById[t.recipeId]?.title || '(deleted recipe)')}</div>
+        <button class="remove-row-btn" data-remove-template>&times;</button>
+      </div>`).join('');
+    listEl.querySelectorAll('[data-remove-template]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.closest('[data-id]').dataset.id;
+        setMealTemplates(getMealTemplates().filter(t => t.id !== id));
+        drawTemplates();
+      });
+    });
+  }
+  drawTemplates();
+
+  content.querySelector('#add-template-btn').addEventListener('click', () => {
+    const settingsNow = getSettings();
+    openModal(`
+      <h3>Add Recurring Meal</h3>
+      <div class="field"><label>Day of week</label><select id="tpl-day">${DOW_LABELS.map((d, i) => `<option value="${i}">${d}</option>`).join('')}</select></div>
+      <div class="field mt-8"><label>Meal</label><select id="tpl-slot">${settingsNow.mealSlots.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}</select></div>
+      <button class="btn btn-primary btn-block mt-8" data-a="pick-recipe">Choose Recipe...</button>
+    `, {
+      onMount(modal, close) {
+        modal.querySelector('[data-a=pick-recipe]').addEventListener('click', () => {
+          const dayOfWeek = Number(modal.querySelector('#tpl-day').value);
+          const mealSlot = modal.querySelector('#tpl-slot').value;
+          close();
+          pickRecipeModal(recipeId => {
+            const templates = getMealTemplates();
+            templates.push({ id: uuid(), dayOfWeek, mealSlot, recipeId });
+            setMealTemplates(templates);
+            drawTemplates();
+            toast('Recurring meal added.', 'success');
+          });
+        });
+      },
+    });
   });
 
   if (connected) {
@@ -1739,4 +2022,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(err => console.warn('sw register failed', err)));
   }
+
+  const offlineBanner = document.getElementById('offline-banner');
+  const updateOnlineStatus = () => offlineBanner.classList.toggle('show', !navigator.onLine);
+  window.addEventListener('online', updateOnlineStatus);
+  window.addEventListener('offline', updateOnlineStatus);
+  updateOnlineStatus();
 });

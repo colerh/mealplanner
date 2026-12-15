@@ -449,7 +449,19 @@ function renderRecipeForm(tab, id, draft) {
         <div class="field"><label>Servings</label><input type="text" id="f-servings" value="${escapeHtml(recipe.servings ?? '')}" placeholder="4"></div>
         <div class="field"><label>Source URL</label><input type="url" id="f-source" value="${escapeHtml(recipe.sourceUrl ?? '')}" placeholder="optional"></div>
       </div>
+      <div class="field"><label>Video URL (YouTube, etc.)</label><input type="url" id="f-video" value="${escapeHtml(recipe.videoUrl ?? '')}" placeholder="optional — tapping the photo opens this"></div>
       <div class="field"><label>Tags (comma separated)</label><input type="text" id="f-tags" value="${escapeHtml((recipe.tags || []).join(', '))}" placeholder="weeknight, pasta"></div>
+    </div>
+    <div class="card">
+      <h2>Nutrition <span class="text-dim text-small" style="font-weight:400;text-transform:none;letter-spacing:0">(optional, per serving)</span></h2>
+      <div class="field-row">
+        <div class="field"><label>Calories</label><input type="text" id="f-nutrition-calories" value="${escapeHtml(recipe.nutrition?.calories ?? '')}" placeholder="e.g. 240 kcal"></div>
+        <div class="field"><label>Protein</label><input type="text" id="f-nutrition-protein" value="${escapeHtml(recipe.nutrition?.protein ?? '')}" placeholder="e.g. 25 g"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Carbs</label><input type="text" id="f-nutrition-carbs" value="${escapeHtml(recipe.nutrition?.carbs ?? '')}" placeholder="e.g. 10 g"></div>
+        <div class="field"><label>Fat</label><input type="text" id="f-nutrition-fat" value="${escapeHtml(recipe.nutrition?.fat ?? '')}" placeholder="e.g. 8 g"></div>
+      </div>
     </div>
     <div class="card">
       <div class="section-header"><h2 class="mb-0">Ingredients</h2><button type="button" class="btn btn-outline btn-sm" id="add-ing">+ Add</button></div>
@@ -525,11 +537,19 @@ function renderRecipeForm(tab, id, draft) {
     })).filter(i => i.name);
     const instructions = Array.from(stepRows.querySelectorAll('.instruction-text')).map(ta => ta.value.trim()).filter(Boolean);
     const tags = tab.querySelector('#f-tags').value.split(',').map(t => t.trim()).filter(Boolean);
+    const nutrition = {
+      calories: tab.querySelector('#f-nutrition-calories').value.trim(),
+      protein: tab.querySelector('#f-nutrition-protein').value.trim(),
+      carbs: tab.querySelector('#f-nutrition-carbs').value.trim(),
+      fat: tab.querySelector('#f-nutrition-fat').value.trim(),
+    };
     const saved = {
       id: id || uuid(), title,
       sourceUrl: tab.querySelector('#f-source').value.trim(),
+      videoUrl: tab.querySelector('#f-video').value.trim(),
       servings: tab.querySelector('#f-servings').value.trim(),
       photoUrl: formPhotoUrl,
+      nutrition: Object.values(nutrition).some(Boolean) ? nutrition : null,
       ingredients, instructions, tags,
     };
     saveRecipe(saved);
@@ -542,7 +562,11 @@ function renderRecipeDetail(tab, id) {
   const recipe = getRecipe(id);
   if (!recipe) { tab.innerHTML = `<div class="empty-state">Recipe not found.</div>`; return; }
   tab.innerHTML = `
-    ${recipe.photoUrl ? `<img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.remove()">` : ''}
+    ${recipe.photoUrl ? (
+      recipe.videoUrl
+        ? `<a href="${escapeHtml(recipe.videoUrl)}" target="_blank" rel="noopener" title="Watch video"><img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.closest('a').remove()"></a>`
+        : `<img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.remove()">`
+    ) : ''}
     <div class="top-bar">
       <h1 style="margin:0">${escapeHtml(recipe.title)}</h1>
       <div class="btn-row">
@@ -553,6 +577,7 @@ function renderRecipeDetail(tab, id) {
     <div class="text-dim text-small" style="margin-bottom:14px">
       ${recipe.servings ? `${escapeHtml(String(recipe.servings))} servings` : ''}
       ${recipe.sourceUrl ? ` · <a href="${escapeHtml(recipe.sourceUrl)}" target="_blank" rel="noopener">source</a>` : ''}
+      ${recipe.videoUrl ? ` · <a href="${escapeHtml(recipe.videoUrl)}" target="_blank" rel="noopener">video</a>` : ''}
     </div>
     ${(recipe.tags || []).length ? `<div class="tags" style="margin-bottom:14px">${recipe.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
     <div class="card">
@@ -563,6 +588,16 @@ function renderRecipeDetail(tab, id) {
       <h2>Instructions</h2>
       <ol style="margin:0;padding-left:18px">${(recipe.instructions || []).map(s => `<li style="margin-bottom:8px">${escapeHtml(s)}</li>`).join('') || '<li class="text-dim">None listed</li>'}</ol>
     </div>
+    ${recipe.nutrition ? `
+    <div class="card">
+      <h2>Nutrition <span class="text-dim text-small" style="font-weight:400;text-transform:none;letter-spacing:0">per serving</span></h2>
+      <div class="tags">
+        ${recipe.nutrition.calories ? `<span class="tag nutrition-pill">🔥 Calories: ${escapeHtml(recipe.nutrition.calories)}</span>` : ''}
+        ${recipe.nutrition.protein ? `<span class="tag nutrition-pill">🥩 Protein: ${escapeHtml(recipe.nutrition.protein)}</span>` : ''}
+        ${recipe.nutrition.carbs ? `<span class="tag nutrition-pill">🌾 Carbs: ${escapeHtml(recipe.nutrition.carbs)}</span>` : ''}
+        ${recipe.nutrition.fat ? `<span class="tag nutrition-pill">🧈 Fat: ${escapeHtml(recipe.nutrition.fat)}</span>` : ''}
+      </div>
+    </div>` : ''}
   `;
   tab.querySelector('#back-btn').addEventListener('click', goToRecipeList);
   tab.querySelector('#edit-recipe-btn').addEventListener('click', () => goToRecipeForm(id));
@@ -637,6 +672,25 @@ function parseImage(raw) {
   if (typeof first === 'object') return first.url || (Array.isArray(first['@list']) ? first['@list'][0] : '') || '';
   return '';
 }
+function parseVideoUrl(raw) {
+  if (!raw) return '';
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first) return '';
+  if (typeof first === 'string') return first;
+  if (typeof first === 'object') return first.contentUrl || first.embedUrl || first.url || '';
+  return '';
+}
+function parseNutrition(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const val = v => (v === undefined || v === null ? '' : String(v).trim());
+  const nutrition = {
+    calories: val(raw.calories),
+    protein: val(raw.proteinContent),
+    carbs: val(raw.carbohydrateContent),
+    fat: val(raw.fatContent),
+  };
+  return Object.values(nutrition).some(Boolean) ? nutrition : null;
+}
 function extractJsonLdRecipe(html, sourceUrl) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const recipeNode = collectJsonLdNodes(doc).find(isRecipeNode);
@@ -648,6 +702,8 @@ function extractJsonLdRecipe(html, sourceUrl) {
     instructions: parseInstructions(recipeNode.recipeInstructions),
     tags: parseTags(recipeNode),
     photoUrl: parseImage(recipeNode.image),
+    videoUrl: parseVideoUrl(recipeNode.video),
+    nutrition: parseNutrition(recipeNode.nutrition),
   };
 }
 async function importRecipeFromUrl(url) {
@@ -754,6 +810,23 @@ function pickRecipeModal(onPick) {
   });
 }
 
+// Shared by both plan views (week slot-rows and the month view's day modal)
+// so the thumbnail/macros treatment stays identical in both places.
+function slotContentHtml(recipe) {
+  if (!recipe) return '<span class="text-dim">tap to assign</span>';
+  const macros = [];
+  if (recipe.nutrition?.calories) macros.push(`🔥 ${escapeHtml(recipe.nutrition.calories)}`);
+  if (recipe.nutrition?.protein) macros.push(`🥩 ${escapeHtml(recipe.nutrition.protein)}`);
+  return `
+    ${recipe.photoUrl
+      ? `<img class="slot-thumb" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.outerHTML='<div class=&quot;slot-thumb&quot;>🍽️</div>'">`
+      : `<div class="slot-thumb">🍽️</div>`}
+    <div class="slot-text">
+      <div class="slot-recipe-title">${escapeHtml(recipe.title)}</div>
+      ${macros.length ? `<div class="slot-macros">${macros.join(' · ')}</div>` : ''}
+    </div>`;
+}
+
 // Shared day-editor used by both the month view (tap a day) and could be
 // reused anywhere else a single day's slots need editing.
 function openDayMealsModal(dateISO) {
@@ -775,7 +848,7 @@ function openDayMealsModal(dateISO) {
           return `
             <div class="slot-row ${recipe ? 'filled' : ''}" data-slot="${slot}">
               <div class="slot-label">${escapeHtml(slot)}</div>
-              <div class="slot-content">${recipe ? escapeHtml(recipe.title) : '<span class="text-dim">tap to assign</span>'}</div>
+              <div class="slot-content">${slotContentHtml(recipe)}</div>
               ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
             </div>`;
         }).join('');
@@ -829,7 +902,7 @@ function drawWeekView(content) {
             return `
               <div class="slot-row ${recipe ? 'filled' : ''} ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
                 <div class="slot-label">${escapeHtml(slot)}</div>
-                <div class="slot-content">${recipe ? escapeHtml(recipe.title) : '<span class="text-dim">tap to assign</span>'}</div>
+                <div class="slot-content">${slotContentHtml(recipe)}</div>
                 ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
               </div>`;
           }).join('')}

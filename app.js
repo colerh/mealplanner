@@ -16,7 +16,7 @@ function svgI(name, size = 16, color = 'currentColor') {
 // tokens and the per-device theme are deliberately excluded — tokens because
 // the sync store has no real access control, theme because it's a per-device
 // preference, not app data.
-const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates', 'mealplanner_pushPrefs']);
+const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates', 'mealplanner_pushPrefs', 'mealplanner_cookLog', 'mealplanner_collections']);
 let suppressSyncPush = false;
 let syncDirty = false; // true when this device has local edits not yet pushed
 
@@ -142,6 +142,43 @@ const DOW_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fri
 const getMealTemplates = () => ls.get('mealplanner_mealTemplates') || [];
 const setMealTemplates = v => ls.set('mealplanner_mealTemplates', v);
 
+// ── Cook log ──────────────────────────────────────────────────────────────────
+// One entry per time a recipe gets marked cooked (from Cook Mode or the quick
+// "Mark as Cooked" button) — backs the cook-count badge/bias, the leftovers
+// prompt, and the weekly recap's "cooked N recipes" stat.
+const getCookLog = () => ls.get('mealplanner_cookLog') || [];
+const setCookLog = v => ls.set('mealplanner_cookLog', v);
+function logRecipeCooked(recipeId, dateISO) {
+  const log = getCookLog();
+  log.push({ id: uuid(), recipeId, date: dateISO || getTodayStr() });
+  setCookLog(log);
+}
+function cookCount(recipeId) { return getCookLog().filter(e => e.recipeId === recipeId).length; }
+
+// ── Recipe collections ───────────────────────────────────────────────────────
+// Custom folders ("Holiday", "Quick weeknight") on top of tags, for browsing
+// rather than filtering by attribute.
+const getCollections = () => ls.get('mealplanner_collections') || [];
+const setCollections = v => ls.set('mealplanner_collections', v);
+function createCollection(name) {
+  const all = getCollections();
+  const col = { id: uuid(), name: name.trim() };
+  all.push(col);
+  setCollections(all);
+  return col;
+}
+function deleteCollection(id) {
+  setCollections(getCollections().filter(c => c.id !== id));
+  setRecipes(getRecipes().map(r => r.collectionIds?.includes(id) ? { ...r, collectionIds: r.collectionIds.filter(c => c !== id) } : r));
+}
+function toggleRecipeInCollection(collectionId, recipeId) {
+  const recipe = getRecipe(recipeId);
+  if (!recipe) return;
+  const ids = new Set(recipe.collectionIds || []);
+  ids.has(collectionId) ? ids.delete(collectionId) : ids.add(collectionId);
+  saveRecipe({ ...recipe, collectionIds: Array.from(ids) });
+}
+
 function uuid() {
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -262,6 +299,60 @@ function normalizeIngredientName(name) {
   return String(name || '').toLowerCase().trim().replace(/^\d+\s*/, '').replace(/[.,]+$/, '').replace(/\s+/g, ' ');
 }
 
+// ── Recipe scaling ────────────────────────────────────────────────────────────
+// Display-only — never mutates the stored recipe. Handles whole numbers,
+// simple fractions ("1/2") and mixed numbers ("1 1/2"); anything else
+// (ranges, "a pinch", etc.) is left unscaled since there's no safe number to
+// scale it by.
+function parseAmountToNumber(str) {
+  if (!str) return null;
+  const s = String(str).trim();
+  const mixed = s.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+  if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
+  const frac = s.match(/^(\d+)\/(\d+)$/);
+  if (frac) return Number(frac[1]) / Number(frac[2]);
+  const num = parseFloat(s);
+  return Number.isFinite(num) ? num : null;
+}
+function formatScaledAmount(num) {
+  const whole = Math.floor(num);
+  const frac = num - whole;
+  const NICE_FRACTIONS = [[0.125, '⅛'], [0.25, '¼'], [0.333, '⅓'], [0.5, '½'], [0.667, '⅔'], [0.75, '¾'], [0.875, '⅞']];
+  for (const [val, sym] of NICE_FRACTIONS) {
+    if (Math.abs(frac - val) < 0.04) return whole > 0 ? `${whole} ${sym}` : sym;
+  }
+  if (frac < 0.04) return String(whole);
+  if (frac > 0.96) return String(whole + 1);
+  return String(Math.round(num * 100) / 100);
+}
+function scaledIngredientLine(ing, factor) {
+  const num = parseAmountToNumber(ing.amount);
+  const amountDisplay = (num != null && Math.abs(factor - 1) > 0.001) ? formatScaledAmount(num * factor) : (ing.amount || '');
+  return [amountDisplay, ing.unit, ing.name].filter(Boolean).join(' ');
+}
+function parseBaseServings(servings) {
+  const match = String(servings || '').match(/\d+(\.\d+)?/);
+  return match ? parseFloat(match[0]) : null;
+}
+
+// ── Pantry ↔ recipe matching ──────────────────────────────────────────────────
+// "have" and "low" both count as "available" for matching purposes — low just
+// means running out, not that there's none to cook with. "out" and anything
+// never added to the pantry count as missing.
+function havePantryNameSet() {
+  return new Set(getPantry().filter(p => p.status !== 'out').map(p => normalizeIngredientName(p.ingredientName)));
+}
+function missingIngredientsForRecipe(recipe, haveSet) {
+  return (recipe.ingredients || []).filter(i => i.name && !haveSet.has(normalizeIngredientName(i.name)));
+}
+// Used by the "use it up" nudge: which saved recipes call for a given pantry
+// ingredient, so an about-to-expire item can suggest something to cook.
+function recipesUsingIngredient(name) {
+  const key = normalizeIngredientName(name);
+  if (!key) return [];
+  return getRecipes().filter(r => (r.ingredients || []).some(i => normalizeIngredientName(i.name) === key));
+}
+
 function formatQuantity(amount, unit) {
   const parts = [];
   if (amount !== '' && amount !== null && amount !== undefined) parts.push(String(Math.round(amount * 100) / 100));
@@ -335,6 +426,28 @@ function confirmDialog(message) {
   });
 }
 
+function promptModal(title, placeholder = '') {
+  return new Promise(resolve => {
+    openModal(`
+      <h3>${escapeHtml(title)}</h3>
+      <div class="field"><input type="text" id="prompt-input" placeholder="${escapeHtml(placeholder)}"></div>
+      <div class="btn-row">
+        <button class="btn btn-outline flex-1" data-a="cancel">Cancel</button>
+        <button class="btn btn-primary flex-1" data-a="ok">OK</button>
+      </div>
+    `, {
+      onMount(modal, close) {
+        const input = modal.querySelector('#prompt-input');
+        input.focus();
+        const submit = val => { close(); resolve(val); };
+        modal.querySelector('[data-a=cancel]').addEventListener('click', () => submit(null));
+        modal.querySelector('[data-a=ok]').addEventListener('click', () => submit(input.value.trim() || null));
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(input.value.trim() || null); });
+      },
+    });
+  });
+}
+
 // ── Tabs ────────────────────────────────────────────────────────────────────
 let activeTab = 'plan';
 function showTab(id) {
@@ -372,7 +485,15 @@ function goToRecipeImport()             { recipeView = { mode: 'import', id: nul
 function renderRecipeList(tab) {
   const recipes = getRecipes();
   const tags = Array.from(new Set(recipes.flatMap(r => r.tags || []))).sort();
-  let query = '', activeTag = '';
+  let query = '', activeTag = '', activeCollection = '', showMakeable = false;
+
+  function collectionsRowHtml() {
+    const collections = getCollections();
+    return `<div class="btn-row" style="margin-bottom:12px">
+      ${collections.map(c => `<button class="btn btn-ghost btn-sm col-filter" data-col="${c.id}">📁 ${escapeHtml(c.name)}</button>`).join('')}
+      <button class="btn btn-ghost btn-sm" id="new-collection-chip">+ Collection</button>
+    </div>`;
+  }
 
   tab.innerHTML = `
     <div class="top-bar">
@@ -380,35 +501,76 @@ function renderRecipeList(tab) {
       <button class="btn btn-primary btn-sm" id="add-recipe-btn">+ Add</button>
     </div>
     <div class="search-bar"><input type="search" id="recipe-search" placeholder="Search recipes or ingredients..."></div>
+    <div class="btn-row" style="margin-bottom:12px">
+      <button class="btn btn-outline btn-sm" id="makeable-toggle">🍳 What can I make?</button>
+    </div>
     ${tags.length ? `<div class="btn-row" style="margin-bottom:12px">${tags.map(t => `<button class="btn btn-ghost btn-sm tag-filter" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('')}</div>` : ''}
+    <div id="collections-row">${collectionsRowHtml()}</div>
     <div id="recipe-results"></div>
   `;
 
   const resultsEl = tab.querySelector('#recipe-results');
+  function wireCollectionChips() {
+    tab.querySelectorAll('.col-filter').forEach(btn => btn.addEventListener('click', () => {
+      activeCollection = activeCollection === btn.dataset.col ? '' : btn.dataset.col;
+      tab.querySelectorAll('.col-filter').forEach(b => b.classList.toggle('btn-primary', b.dataset.col === activeCollection));
+      draw();
+    }));
+    tab.querySelector('#new-collection-chip').addEventListener('click', async () => {
+      const name = await promptModal('New Collection', 'e.g. Holiday');
+      if (!name) return;
+      createCollection(name);
+      tab.querySelector('#collections-row').innerHTML = collectionsRowHtml();
+      wireCollectionChips();
+    });
+  }
+
   function draw() {
-    const filtered = recipes.filter(r => {
+    const haveSet = showMakeable ? havePantryNameSet() : null;
+    let filtered = recipes.filter(r => {
       if (activeTag && !(r.tags || []).includes(activeTag)) return false;
+      if (activeCollection && !(r.collectionIds || []).includes(activeCollection)) return false;
       if (!query) return true;
       const hay = [r.title, ...(r.tags || []), ...(r.ingredients || []).map(i => i.name)].join(' ').toLowerCase();
       return hay.includes(query.toLowerCase());
     });
+    let missingByRecipe = null;
+    if (showMakeable) {
+      missingByRecipe = new Map();
+      filtered = filtered.filter(r => {
+        const missing = missingIngredientsForRecipe(r, haveSet);
+        if (missing.length > 2) return false;
+        missingByRecipe.set(r.id, missing);
+        return true;
+      }).sort((a, b) => missingByRecipe.get(a.id).length - missingByRecipe.get(b.id).length);
+    }
     if (!filtered.length) {
-      resultsEl.innerHTML = `<div class="empty-state"><div class="big">🍳</div>No recipes yet.<br>Add one to get started.</div>`;
+      resultsEl.innerHTML = showMakeable
+        ? `<div class="empty-state"><div class="big">🍳</div>Nothing makeable with what's on hand right now.<br>Try restocking, or turn this filter off to browse everything.</div>`
+        : `<div class="empty-state"><div class="big">🍳</div>No recipes yet.<br>Add one to get started.</div>`;
       return;
     }
-    resultsEl.innerHTML = filtered.map(r => `
+    resultsEl.innerHTML = filtered.map(r => {
+      const missing = missingByRecipe?.get(r.id);
+      const count = cookCount(r.id);
+      const metaParts = [r.servings ? `${escapeHtml(String(r.servings))} servings` : 'Recipe'];
+      if ((r.tags || []).length) metaParts.push(escapeHtml(r.tags.slice(0, 2).join(', ')));
+      if (count) metaParts.push(`Cooked ${count}x`);
+      return `
       <div class="recipe-card" data-id="${r.id}">
         ${r.photoUrl ? `<img class="recipe-thumb" src="${escapeHtml(r.photoUrl)}" alt="" onerror="this.outerHTML='<div class=&quot;recipe-thumb&quot;>🍽️</div>'">` : `<div class="recipe-thumb">🍽️</div>`}
         <div class="recipe-card-body">
-          <div class="title">${escapeHtml(r.title)}</div>
-          <div class="meta">${r.servings ? `${escapeHtml(String(r.servings))} servings` : 'Recipe'}${(r.tags || []).length ? ` · ${escapeHtml(r.tags.slice(0, 2).join(', '))}` : ''}</div>
+          <div class="title">${r.favorite ? '⭐ ' : ''}${escapeHtml(r.title)}</div>
+          <div class="meta">${metaParts.join(' · ')}</div>
+          ${missing ? `<div class="text-dim text-small mt-8">${missing.length ? `Missing: ${missing.map(i => escapeHtml(i.name)).join(', ')}` : 'You have everything! 🎉'}</div>` : ''}
         </div>
         <div class="recipe-card-stat">
           <div class="num">${(r.ingredients || []).length}</div>
           <div class="label">Ingr.</div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
     resultsEl.querySelectorAll('.recipe-card').forEach(card => card.addEventListener('click', () => goToRecipeDetail(card.dataset.id)));
   }
 
@@ -418,6 +580,12 @@ function renderRecipeList(tab) {
     tab.querySelectorAll('.tag-filter').forEach(b => b.classList.toggle('btn-primary', b.dataset.tag === activeTag));
     draw();
   }));
+  tab.querySelector('#makeable-toggle').addEventListener('click', () => {
+    showMakeable = !showMakeable;
+    tab.querySelector('#makeable-toggle').classList.toggle('btn-primary', showMakeable);
+    draw();
+  });
+  wireCollectionChips();
   tab.querySelector('#add-recipe-btn').addEventListener('click', showAddRecipeChoice);
   draw();
 }
@@ -434,6 +602,51 @@ function showAddRecipeChoice() {
       modal.querySelector('[data-a=url]').addEventListener('click', () => { close(); goToRecipeImport(); });
       modal.querySelector('[data-a=manual]').addEventListener('click', () => { close(); goToRecipeForm(); });
     },
+  });
+}
+
+// ── Duplicate-recipe detection ──────────────────────────────────────────────
+// Flags an import that looks like a recipe already in the library — either
+// the exact same title, or a large ingredient overlap (different site,
+// same dish) — so re-importing the same recipe doesn't silently fork it.
+function normalizeTitleForMatch(title) {
+  return (title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function findSimilarRecipe(newRecipe) {
+  const newTitle = normalizeTitleForMatch(newRecipe.title);
+  const newIngSet = new Set((newRecipe.ingredients || []).map(i => normalizeIngredientName(i.name)).filter(Boolean));
+  let best = null, bestScore = 0;
+  for (const r of getRecipes()) {
+    const titleMatch = newTitle && normalizeTitleForMatch(r.title) === newTitle;
+    const rIngSet = new Set((r.ingredients || []).map(i => normalizeIngredientName(i.name)).filter(Boolean));
+    const union = new Set([...newIngSet, ...rIngSet]);
+    const overlap = [...newIngSet].filter(x => rIngSet.has(x)).length;
+    const ingScore = union.size ? overlap / union.size : 0;
+    const score = titleMatch ? 1 : ingScore;
+    if ((titleMatch || ingScore >= 0.6) && score > bestScore) { bestScore = score; best = r; }
+  }
+  return best;
+}
+// Resolves to { action: 'import' | 'view' | 'cancel', match? }.
+function warnIfDuplicateRecipe(newRecipe) {
+  return new Promise(resolve => {
+    const match = findSimilarRecipe(newRecipe);
+    if (!match) { resolve({ action: 'import' }); return; }
+    openModal(`
+      <h3>Possible Duplicate</h3>
+      <p class="text-dim text-small" style="margin-bottom:14px">This looks similar to "<strong>${escapeHtml(match.title)}</strong>", already in your recipes.</p>
+      <div class="btn-row" style="flex-direction:column">
+        <button class="btn btn-outline btn-block" data-a="view">View Existing Recipe</button>
+        <button class="btn btn-primary btn-block" data-a="import">Import Anyway</button>
+        <button class="btn btn-ghost btn-block" data-a="cancel">Cancel</button>
+      </div>
+    `, {
+      onMount(modal, close) {
+        modal.querySelector('[data-a=view]').addEventListener('click', () => { close(); resolve({ action: 'view', match }); });
+        modal.querySelector('[data-a=import]').addEventListener('click', () => { close(); resolve({ action: 'import' }); });
+        modal.querySelector('[data-a=cancel]').addEventListener('click', () => { close(); resolve({ action: 'cancel' }); });
+      },
+    });
   });
 }
 
@@ -467,6 +680,9 @@ function renderRecipeImport(tab) {
     statusEl.innerHTML = `<span class="spinner"></span> Fetching page...`;
     try {
       const { recipe, viaWayback } = await importRecipeFromUrl(url);
+      const dup = await warnIfDuplicateRecipe(recipe);
+      if (dup.action === 'cancel') { statusEl.textContent = ''; btn.disabled = false; return; }
+      if (dup.action === 'view') { goToRecipeDetail(dup.match.id); return; }
       toast(viaWayback ? 'Site blocked a live fetch — parsed from an archived copy instead.' : 'Parsed structured recipe data.', 'success');
       goToRecipeForm(null, recipe);
     } catch (err) {
@@ -476,12 +692,15 @@ function renderRecipeImport(tab) {
       btn.disabled = false;
     }
   });
-  tab.querySelector('#parse-html-btn').addEventListener('click', () => {
+  tab.querySelector('#parse-html-btn').addEventListener('click', async () => {
     const html = tab.querySelector('#import-html').value;
     const url = tab.querySelector('#import-url').value.trim();
     if (!html.trim()) { toast('Paste some HTML first.', 'error'); return; }
     const recipe = extractJsonLdRecipe(html, url);
     if (!recipe || !recipe.ingredients.length) { toast('No structured recipe data found in that HTML.', 'error'); return; }
+    const dup = await warnIfDuplicateRecipe(recipe);
+    if (dup.action === 'cancel') return;
+    if (dup.action === 'view') { goToRecipeDetail(dup.match.id); return; }
     toast('Parsed structured recipe data.', 'success');
     goToRecipeForm(null, recipe);
   });
@@ -676,6 +895,10 @@ function renderRecipeForm(tab, id, draft) {
 function renderRecipeDetail(tab, id) {
   const recipe = getRecipe(id);
   if (!recipe) { tab.innerHTML = `<div class="empty-state">Recipe not found.</div>`; return; }
+  const baseServings = parseBaseServings(recipe.servings);
+  let displayServings = baseServings;
+  const count = cookCount(id);
+
   tab.innerHTML = `
     ${recipe.photoUrl ? (
       recipe.videoUrl
@@ -683,7 +906,7 @@ function renderRecipeDetail(tab, id) {
         : `<img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.remove()">`
     ) : ''}
     <div class="top-bar">
-      <h1 style="margin:0">${escapeHtml(recipe.title)}</h1>
+      <h1 style="margin:0">${recipe.favorite ? '⭐ ' : ''}${escapeHtml(recipe.title)}</h1>
       <div class="btn-row">
         <button class="btn btn-ghost btn-sm" id="back-btn">← Back</button>
         <button class="btn btn-outline btn-sm" id="edit-recipe-btn">Edit</button>
@@ -693,11 +916,26 @@ function renderRecipeDetail(tab, id) {
       ${recipe.servings ? `${escapeHtml(String(recipe.servings))} servings` : ''}
       ${recipe.sourceUrl ? ` · <a href="${escapeHtml(recipe.sourceUrl)}" target="_blank" rel="noopener">source</a>` : ''}
       ${recipe.videoUrl ? ` · <a href="${escapeHtml(recipe.videoUrl)}" target="_blank" rel="noopener">video</a>` : ''}
+      ${count ? ` · Cooked ${count}x` : ''}
     </div>
     ${(recipe.tags || []).length ? `<div class="tags" style="margin-bottom:14px">${recipe.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+    <div class="btn-row" style="margin-bottom:14px">
+      <button class="btn btn-primary btn-sm" id="cookmode-btn">👨‍🍳 Cook Mode</button>
+      <button class="btn btn-outline btn-sm" id="mark-cooked-btn">✓ Mark as Cooked</button>
+      <button class="btn btn-outline btn-sm" id="fav-btn">${recipe.favorite ? '★ Favorited' : '☆ Favorite'}</button>
+      <button class="btn btn-outline btn-sm" id="collections-btn">📁 Collections</button>
+    </div>
     <div class="card">
-      <h2>Ingredients</h2>
-      <ul style="margin:0;padding-left:18px">${(recipe.ingredients || []).map(i => `<li>${escapeHtml([i.amount, i.unit, i.name].filter(Boolean).join(' '))}</li>`).join('') || '<li class="text-dim">None listed</li>'}</ul>
+      <div class="section-header">
+        <h2 class="mb-0">Ingredients</h2>
+        ${baseServings ? `
+          <div class="servings-stepper">
+            <button class="btn btn-ghost btn-sm btn-icon" id="servings-minus">&minus;</button>
+            <span id="servings-count">${displayServings}</span> servings
+            <button class="btn btn-ghost btn-sm btn-icon" id="servings-plus">+</button>
+          </div>` : ''}
+      </div>
+      <ul id="ingredients-list" style="margin:0;padding-left:18px"></ul>
     </div>
     <div class="card">
       <h2>Instructions</h2>
@@ -714,8 +952,180 @@ function renderRecipeDetail(tab, id) {
       </div>
     </div>` : ''}
   `;
+
+  function renderIngredients() {
+    const factor = baseServings ? displayServings / baseServings : 1;
+    tab.querySelector('#ingredients-list').innerHTML = (recipe.ingredients || []).map(i => `<li>${escapeHtml(scaledIngredientLine(i, factor))}</li>`).join('') || '<li class="text-dim">None listed</li>';
+  }
+  renderIngredients();
+
   tab.querySelector('#back-btn').addEventListener('click', goToRecipeList);
   tab.querySelector('#edit-recipe-btn').addEventListener('click', () => goToRecipeForm(id));
+  tab.querySelector('#cookmode-btn').addEventListener('click', () => openCookMode(recipe, () => renderRecipeDetail(tab, id)));
+  tab.querySelector('#mark-cooked-btn').addEventListener('click', async () => {
+    await markRecipeCooked(recipe);
+    renderRecipeDetail(tab, id);
+  });
+  tab.querySelector('#fav-btn').addEventListener('click', () => {
+    saveRecipe({ ...recipe, favorite: !recipe.favorite });
+    renderRecipeDetail(tab, id);
+  });
+  tab.querySelector('#collections-btn').addEventListener('click', () => openCollectionsPicker(id));
+  if (baseServings) {
+    tab.querySelector('#servings-minus').addEventListener('click', () => {
+      displayServings = Math.max(1, displayServings - 1);
+      tab.querySelector('#servings-count').textContent = displayServings;
+      renderIngredients();
+    });
+    tab.querySelector('#servings-plus').addEventListener('click', () => {
+      displayServings = displayServings + 1;
+      tab.querySelector('#servings-count').textContent = displayServings;
+      renderIngredients();
+    });
+  }
+}
+
+function openCollectionsPicker(recipeId) {
+  openModal(`
+    <h3>Collections</h3>
+    <div id="collections-picker-list"></div>
+    <button class="btn btn-outline btn-block mt-8" id="new-collection-btn">+ New Collection</button>
+  `, {
+    onMount(modal, close) {
+      const listEl = modal.querySelector('#collections-picker-list');
+      function draw() {
+        const cols = getCollections();
+        const recipe = getRecipe(recipeId);
+        const memberIds = new Set(recipe?.collectionIds || []);
+        listEl.innerHTML = cols.length ? cols.map(c => `
+          <div class="pantry-row" data-id="${c.id}" style="cursor:pointer">
+            <div class="name-col"><div class="name">${escapeHtml(c.name)}</div></div>
+            <div class="checkbox ${memberIds.has(c.id) ? 'checked' : ''}" data-toggle>${memberIds.has(c.id) ? svgI('check', 13, '#0f1117') : ''}</div>
+            <button class="remove-row-btn" data-delete>&times;</button>
+          </div>`).join('') : '<p class="text-dim text-small">No collections yet.</p>';
+        listEl.querySelectorAll('[data-id]').forEach(row => {
+          row.querySelector('[data-toggle]').addEventListener('click', e => {
+            e.stopPropagation();
+            toggleRecipeInCollection(row.dataset.id, recipeId);
+            draw();
+          });
+          row.querySelector('[data-delete]').addEventListener('click', async e => {
+            e.stopPropagation();
+            const col = cols.find(c => c.id === row.dataset.id);
+            if (await confirmDialog(`Delete the "${col.name}" collection? Recipes in it aren't deleted, just un-filed.`)) { deleteCollection(col.id); draw(); }
+          });
+        });
+      }
+      draw();
+      modal.querySelector('#new-collection-btn').addEventListener('click', async () => {
+        const name = await promptModal('New Collection', 'e.g. Holiday');
+        if (!name) return;
+        const col = createCollection(name);
+        toggleRecipeInCollection(col.id, recipeId);
+        draw();
+      });
+    },
+  });
+}
+
+// Shared by the recipe detail page's quick button and Cook Mode's "Finish"
+// step — logs the cook event (powers cook-count/favorites bias and the
+// weekly recap) and offers to stash the leftovers in the pantry with a
+// short expiry so they don't get forgotten.
+async function markRecipeCooked(recipe) {
+  logRecipeCooked(recipe.id);
+  toast(`Logged "${recipe.title}" as cooked (${cookCount(recipe.id)}x total).`, 'success');
+  if (await confirmDialog('Add leftovers to your pantry? (expires in 3 days)')) {
+    savePantryItem({
+      ingredientName: `${recipe.title} (leftovers)`,
+      status: 'have',
+      lastUpdated: new Date().toISOString(),
+      expiresOn: toISODate(addDays(new Date(), 3)),
+    });
+    toast('Leftovers added to pantry.', 'success');
+  }
+}
+
+// ── Cook Mode ─────────────────────────────────────────────────────────────────
+// Fullscreen, one-step-at-a-time view for actually cooking: big text, a
+// screen wake lock so the phone doesn't sleep mid-recipe, and a tap-to-check
+// ingredient list so you can tell at a glance what's left to add.
+function openCookMode(recipe, onFinish) {
+  const overlay = document.createElement('div');
+  overlay.className = 'cookmode-overlay';
+  document.body.appendChild(overlay);
+
+  const steps = (recipe.instructions || []).filter(Boolean);
+  const hasSteps = steps.length > 0;
+  const displaySteps = hasSteps ? steps : ['No instructions listed for this recipe.'];
+  let stepIdx = 0;
+  const checkedIngredients = new Set();
+  let wakeLock = null;
+  let done = false;
+
+  async function requestWakeLock() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  function releaseWakeLock() { try { wakeLock?.release(); } catch {} wakeLock = null; }
+  async function onVisibilityChange() { if (document.visibilityState === 'visible' && !wakeLock) await requestWakeLock(); }
+
+  function close() {
+    if (done) return;
+    done = true;
+    releaseWakeLock();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    overlay.remove();
+  }
+
+  function render() {
+    const total = displaySteps.length;
+    overlay.innerHTML = `
+      <div class="cookmode-header">
+        <button class="btn btn-ghost btn-sm" id="cm-close">✕ Exit</button>
+        <div class="cookmode-title">${escapeHtml(recipe.title)}</div>
+        <div style="width:70px"></div>
+      </div>
+      <div class="cookmode-progress">${displaySteps.map((_, i) => `<span class="cookmode-dot ${i === stepIdx ? 'active' : ''} ${i < stepIdx ? 'done' : ''}"></span>`).join('')}</div>
+      ${(recipe.ingredients || []).length ? `
+        <div class="cookmode-ingredients">
+          <div class="cookmode-ingredients-title">Ingredients — tap to check off</div>
+          <div class="cookmode-ing-list">
+            ${recipe.ingredients.map((ing, i) => `
+              <div class="cookmode-ing ${checkedIngredients.has(i) ? 'checked' : ''}" data-ing="${i}">
+                <span class="cookmode-ing-check">${checkedIngredients.has(i) ? '✓' : ''}</span>
+                <span>${escapeHtml([ing.amount, ing.unit, ing.name].filter(Boolean).join(' '))}</span>
+              </div>`).join('')}
+          </div>
+        </div>` : ''}
+      <div class="cookmode-step">
+        <div class="cookmode-step-num">Step ${stepIdx + 1} of ${total}</div>
+        <div class="cookmode-step-text">${escapeHtml(displaySteps[stepIdx])}</div>
+      </div>
+      <div class="cookmode-nav">
+        <button class="btn btn-outline" id="cm-prev" ${stepIdx === 0 ? 'disabled' : ''}>&larr; Back</button>
+        ${stepIdx < total - 1
+          ? `<button class="btn btn-primary" id="cm-next">Next &rarr;</button>`
+          : `<button class="btn btn-primary" id="cm-finish">✓ Finish Cooking</button>`}
+      </div>
+    `;
+    overlay.querySelector('#cm-close').addEventListener('click', close);
+    overlay.querySelector('#cm-prev').addEventListener('click', () => { stepIdx = Math.max(0, stepIdx - 1); render(); });
+    overlay.querySelector('#cm-next')?.addEventListener('click', () => { stepIdx = Math.min(total - 1, stepIdx + 1); render(); });
+    overlay.querySelector('#cm-finish')?.addEventListener('click', async () => {
+      close();
+      await markRecipeCooked(recipe);
+      onFinish?.();
+    });
+    overlay.querySelectorAll('[data-ing]').forEach(el => el.addEventListener('click', () => {
+      const i = Number(el.dataset.ing);
+      checkedIngredients.has(i) ? checkedIngredients.delete(i) : checkedIngredients.add(i);
+      render();
+    }));
+  }
+
+  requestWakeLock();
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  render();
 }
 
 // ── Recipe import pipeline (JSON-LD structured data only, for now) ─────────
@@ -1132,8 +1542,14 @@ function monthGridDates(anchorISO, weekStartsOn) {
   return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }
 
+// Favorites and frequently-cooked recipes sort to the top — makes picking
+// your regulars faster here and in the recurring-templates editor, which
+// reuses this same picker.
 function pickRecipeModal(onPick) {
-  const recipes = getRecipes();
+  const recipes = getRecipes().slice().sort((a, b) => {
+    if (!!b.favorite !== !!a.favorite) return (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0);
+    return cookCount(b.id) - cookCount(a.id);
+  });
   openModal(`
     <h3>Choose a recipe</h3>
     <input type="search" id="pick-search" placeholder="Search recipes..." style="margin-bottom:10px">
@@ -1144,7 +1560,10 @@ function pickRecipeModal(onPick) {
       const listEl = modal.querySelector('#pick-list');
       function draw(filter = '') {
         const filtered = recipes.filter(r => r.title.toLowerCase().includes(filter.toLowerCase()));
-        listEl.innerHTML = filtered.map(r => `<div class="pantry-row" data-id="${r.id}" style="cursor:pointer"><div class="name">${escapeHtml(r.title)}</div><span class="text-dim text-small">${(r.ingredients || []).length} ing</span></div>`).join('') || '<p class="text-dim text-small">No matches.</p>';
+        listEl.innerHTML = filtered.map(r => {
+          const count = cookCount(r.id);
+          return `<div class="pantry-row" data-id="${r.id}" style="cursor:pointer"><div class="name">${r.favorite ? '⭐ ' : ''}${escapeHtml(r.title)}</div><span class="text-dim text-small">${count ? `${count}x · ` : ''}${(r.ingredients || []).length} ing</span></div>`;
+        }).join('') || '<p class="text-dim text-small">No matches.</p>';
         listEl.querySelectorAll('[data-id]').forEach(el => el.addEventListener('click', () => { onPick(el.dataset.id); close(); }));
       }
       modal.querySelector('#pick-search').addEventListener('input', e => draw(e.target.value));

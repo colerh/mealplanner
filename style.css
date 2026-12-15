@@ -468,6 +468,38 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
 .match-option .info .desc { font-size: 13px; }
 .match-option .info .price { font-size: 12px; color: var(--accent); font-weight: 700; }
 
+/* ── Cook Mode ───────────────────────────────────── */
+.cookmode-overlay {
+  position: fixed; inset: 0; z-index: 600; background: var(--bg);
+  display: flex; flex-direction: column;
+  padding: calc(var(--sat) + 14px) 18px calc(var(--sab) + 18px);
+  overflow-y: auto;
+}
+.cookmode-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.cookmode-title { font-weight: 800; font-size: 16px; text-align: center; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; }
+.cookmode-progress { display: flex; gap: 5px; justify-content: center; margin-bottom: 18px; flex-wrap: wrap; }
+.cookmode-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); transition: all .15s; }
+.cookmode-dot.active { background: var(--accent); width: 20px; border-radius: 4px; }
+.cookmode-dot.done { background: var(--green); }
+.cookmode-ingredients { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 14px 16px; margin-bottom: 18px; max-height: 160px; overflow-y: auto; }
+.cookmode-ingredients-title { font-size: 11px; font-weight: 700; color: var(--text2); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+.cookmode-ing { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px; cursor: pointer; }
+.cookmode-ing.checked { color: var(--text2); text-decoration: line-through; }
+.cookmode-ing-check { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--border); flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; }
+.cookmode-ing.checked .cookmode-ing-check { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--on-accent); }
+.cookmode-step { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 10px 4px 28px; }
+.cookmode-step-num { font-size: 12px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 14px; }
+.cookmode-step-text { font-size: 22px; font-weight: 600; line-height: 1.4; }
+.cookmode-nav { display: flex; gap: 10px; }
+.cookmode-nav .btn { flex: 1; }
+
+/* ── Generic checkbox (collections picker, etc.) ─── */
+.checkbox { width: 27px; height: 27px; border-radius: 999px; border: 1.5px solid var(--border); display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; background: var(--bg3); font-weight: 700; transition: all .12s; }
+.checkbox.checked { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--on-accent); }
+
+.servings-stepper { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text2); }
+.servings-stepper #servings-count { font-weight: 800; color: var(--text); min-width: 18px; text-align: center; }
+
 /* ── Utility ─────────────────────────────────────── */
 .hidden { display: none !important; }
 .text-dim { color: var(--text2); }

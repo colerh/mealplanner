@@ -5,6 +5,11 @@
 [functions]
   node_bundler = "esbuild"
 
+# Runs hourly to check whether any subscribed device is due a dinner or
+# shopping reminder in its own local time (see push-send.js).
+[functions."push-send"]
+  schedule = "0 * * * *"
+
 # API calls: /api/foo -> /.netlify/functions/foo
 # Must be listed BEFORE the SPA fallback so it wins.
 [[redirects]]

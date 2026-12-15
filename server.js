@@ -33,16 +33,20 @@ const krogerToken     = require('./netlify/functions/kroger-token');
 const krogerProxy     = require('./netlify/functions/kroger-proxy');
 const sync            = require('./netlify/functions/sync');
 const barcodeLookup   = require('./netlify/functions/barcode-lookup');
+const pushSubscribe   = require('./netlify/functions/push-subscribe');
 
 app.post('/api/fetch-page',       wrap(fetchPage.handler));
 app.get('/api/kroger-config',     wrap(krogerConfig.handler));
 app.post('/api/kroger-token',     wrap(krogerToken.handler));
 app.post('/api/kroger-proxy',     wrap(krogerProxy.handler));
 app.get('/api/barcode-lookup',    wrap(barcodeLookup.handler));
-// Sync needs real Netlify Blobs context — works under `netlify dev` or a
-// live deploy, not the plain node server (see sync.js's error message).
+// Sync and push-subscribe need real Netlify Blobs context — work under
+// `netlify dev` or a live deploy, not the plain node server (see their
+// handlers' error messages).
 app.get('/api/sync',              wrap(sync.handler));
 app.post('/api/sync',             wrap(sync.handler));
+app.post('/api/push-subscribe',   wrap(pushSubscribe.handler));
+app.delete('/api/push-subscribe', wrap(pushSubscribe.handler));
 
 const port = process.env.PORT || 3000;
 app.listen(port, '127.0.0.1', () => console.log(`MealPlanner → http://localhost:${port}`));

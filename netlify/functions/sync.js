@@ -4,7 +4,7 @@
 // the code can read or overwrite that blob. That's an accepted tradeoff for
 // skipping real accounts on a personal app; Kroger tokens are never part of
 // what the client sends here.
-const { getStore } = require('@netlify/blobs');
+const { openStore } = require('./_lib/blobs-store');
 
 const CODE_PATTERN = /^[a-z0-9_-]{4,64}$/;
 const MAX_PAYLOAD_BYTES = 2_000_000;
@@ -14,13 +14,7 @@ function normalizeCode(raw) {
 }
 
 function store() {
-  // Zero-config auto-detection doesn't kick in for every deploy path (e.g.
-  // CLI-triggered deploys outside Netlify's own build pipeline) — fall back
-  // to explicit site/token config, which Netlify Blobs supports natively.
-  const siteID = process.env.BLOBS_SITE_ID;
-  const token = process.env.BLOBS_TOKEN;
-  if (siteID && token) return getStore({ name: 'mealplanner-sync', siteID, token });
-  return getStore('mealplanner-sync');
+  return openStore('mealplanner-sync');
 }
 
 exports.handler = async (event) => {

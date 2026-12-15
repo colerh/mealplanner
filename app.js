@@ -16,7 +16,7 @@ function svgI(name, size = 16, color = 'currentColor') {
 // tokens and the per-device theme are deliberately excluded — tokens because
 // the sync store has no real access control, theme because it's a per-device
 // preference, not app data.
-const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates']);
+const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates', 'mealplanner_pushPrefs']);
 let suppressSyncPush = false;
 let syncDirty = false; // true when this device has local edits not yet pushed
 
@@ -1879,6 +1879,55 @@ function normalizeSyncCode(raw) {
   return String(raw || '').trim().toLowerCase().replace(/\s+/g, '-');
 }
 
+// ── Push notifications ───────────────────────────────────────────────────────
+// Reminder preferences are synced (shared across the household's devices);
+// whether THIS device has an active subscription is per-device, so it's a
+// plain localStorage flag, not a synced key.
+const getPushPrefs = () => ls.get('mealplanner_pushPrefs') || {};
+const setPushPrefs = v => ls.set('mealplanner_pushPrefs', v);
+// Public VAPID key — safe to ship in client code; only the matching private
+// key (server-side env var, used by push-send.js) can sign actual sends.
+const VAPID_PUBLIC_KEY = 'BGWzgReMWN_VWUIb7wNz4BmpWpYw9eDxt0WNmZcXTwOGHOqoQUYLWAAjdwGEIJk8uOq80lQHgeSLQYCp85zNROU';
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
+}
+function hourOptions(selected) {
+  return Array.from({ length: 24 }, (_, h) => {
+    const label = new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric', hour12: true });
+    return `<option value="${h}" ${h === selected ? 'selected' : ''}>${label}</option>`;
+  }).join('');
+}
+function dayOptions(selected) {
+  return DOW_LABELS.map((d, i) => `<option value="${i}" ${i === selected ? 'selected' : ''}>${d}</option>`).join('');
+}
+async function subscribeToPush(prefs) {
+  const reg = await navigator.serviceWorker.ready;
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('Notification permission denied.');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) });
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const res = await fetch('/api/push-subscribe', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: getSyncCode(), subscription: sub.toJSON(), prefs, timezone }),
+  });
+  if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'Could not save subscription.'); }
+  localStorage.setItem('mealplanner_push_enabled_device', 'true');
+}
+async function unsubscribeFromPush() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    await fetch('/api/push-subscribe', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: getSyncCode(), endpoint: sub.endpoint }) }).catch(() => {});
+    await sub.unsubscribe();
+  }
+  localStorage.removeItem('mealplanner_push_enabled_device');
+}
+
 // ── SETTINGS ────────────────────────────────────────────────────────────────
 function formatRelativeTime(iso) {
   if (!iso) return '';
@@ -1902,6 +1951,9 @@ function renderSettingsTab() {
     : syncMeta.lastSyncedAt
       ? `Last synced ${formatRelativeTime(syncMeta.lastSyncedAt)}`
       : 'Not synced yet.';
+  const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const pushEnabledHere = localStorage.getItem('mealplanner_push_enabled_device') === 'true';
+  const pushPrefs = getPushPrefs();
 
   content.innerHTML = `
     <div class="card">
@@ -1945,6 +1997,33 @@ function renderSettingsTab() {
         <div class="field"><label>Sync Code</label><input type="text" id="sync-code-input" placeholder="e.g. my-kitchen-2026"></div>
         <button class="btn btn-primary btn-sm" id="sync-start-btn">Start Syncing</button>
       `}
+    </div>
+
+    <div class="card">
+      <h2>Push Notifications</h2>
+      ${!syncCode
+        ? '<p class="text-dim text-small">Turn on Sync above first — reminders read your plan and shopping list from there.</p>'
+        : !pushSupported
+          ? '<p class="text-dim text-small">Not supported in this browser.</p>'
+          : `
+            <p class="text-dim text-small" style="margin-bottom:10px">Enable on each device you want notified.</p>
+            <label class="text-small" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <input type="checkbox" id="dinner-reminder-enabled" ${pushPrefs.dinnerReminder?.enabled ? 'checked' : ''}>
+              Remind me about tonight's dinner at
+              <select id="dinner-reminder-hour">${hourOptions(pushPrefs.dinnerReminder?.hour ?? 16)}</select>
+            </label>
+            <label class="text-small" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <input type="checkbox" id="shopping-reminder-enabled" ${pushPrefs.shoppingReminder?.enabled ? 'checked' : ''}>
+              Remind me to shop on
+              <select id="shopping-reminder-day">${dayOptions(pushPrefs.shoppingReminder?.dayOfWeek ?? 6)}</select>
+              at
+              <select id="shopping-reminder-hour">${hourOptions(pushPrefs.shoppingReminder?.hour ?? 10)}</select>
+            </label>
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm" id="save-push-prefs-btn">${pushEnabledHere ? 'Save' : 'Enable Notifications'}</button>
+              ${pushEnabledHere ? '<button class="btn btn-outline btn-sm" id="disable-push-btn">Turn Off On This Device</button>' : ''}
+            </div>
+          `}
     </div>
 
     <div class="card">
@@ -2084,6 +2163,30 @@ function renderSettingsTab() {
       }
       renderSettingsTab();
       refreshCurrentTab();
+    });
+  }
+
+  if (syncCode && pushSupported) {
+    content.querySelector('#save-push-prefs-btn').addEventListener('click', async () => {
+      const prefs = {
+        dinnerReminder: { enabled: content.querySelector('#dinner-reminder-enabled').checked, hour: Number(content.querySelector('#dinner-reminder-hour').value) },
+        shoppingReminder: { enabled: content.querySelector('#shopping-reminder-enabled').checked, dayOfWeek: Number(content.querySelector('#shopping-reminder-day').value), hour: Number(content.querySelector('#shopping-reminder-hour').value) },
+      };
+      setPushPrefs(prefs);
+      const btn = content.querySelector('#save-push-prefs-btn');
+      btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Saving...';
+      try {
+        await subscribeToPush(prefs);
+        toast('Push notifications saved.', 'success');
+      } catch (err) {
+        toast(err.message || 'Could not enable notifications.', 'error');
+      }
+      renderSettingsTab();
+    });
+    content.querySelector('#disable-push-btn')?.addEventListener('click', async () => {
+      await unsubscribeFromPush();
+      toast('Turned off on this device.');
+      renderSettingsTab();
     });
   }
 

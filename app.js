@@ -331,7 +331,12 @@ function renderOnboarding() {
         ${COLORS.map((c,i)=>`<div class="color-swatch${i===0?' selected':''}" data-color="${c}" style="background:${c}"></div>`).join('')}
       </div>
       <button class="btn btn-primary" id="ob-start" style="width:100%;margin-top:4px">Get Started →</button>
+      <button class="btn btn-ghost" id="ob-import" style="width:100%;margin-top:8px">Restore from backup</button>
+      <input type="file" id="ob-file" accept=".json,application/json" style="display:none">
     </div>`;
+  const obFile = document.getElementById('ob-file');
+  document.getElementById('ob-import').addEventListener('click', () => obFile.click());
+  obFile.addEventListener('change', () => importBackup(obFile));
   box.querySelectorAll('.color-swatch').forEach(s => {
     s.addEventListener('click', () => {
       box.querySelectorAll('.color-swatch').forEach(x=>x.classList.remove('selected'));
@@ -1739,6 +1744,121 @@ function seedDefaultTemplates() {
   const toAdd = defaults.filter(t=>!existingIds.has(t.id));
   if (toAdd.length) setTemplates([...existing, ...toAdd]);
   ls.set('ironlog_templates_seeded', true);
+}
+
+// ── Backup (export / import) ──────────────────────────────────────────────────
+// Everything the app stores on this device. The theme is a plain string; the
+// rest is JSON.
+const BACKUP_KEYS = [
+  'ironlog_profile','ironlog_logs','ironlog_health','ironlog_goals','ironlog_templates',
+  'ironlog_templates_seeded','ironlog_wagers','ironlog_log_draft','ironlog_theme',
+];
+const BACKUP_VERSION = 1;
+
+function buildBackup() {
+  const data = {};
+  BACKUP_KEYS.forEach(k => {
+    const raw = localStorage.getItem(k);
+    if (raw === null) return;
+    data[k] = k==='ironlog_theme' ? raw : JSON.parse(raw);
+  });
+  return { app:'ironlog', version:BACKUP_VERSION, exportedAt:new Date().toISOString(), data };
+}
+
+async function exportBackup() {
+  let json;
+  try { json = JSON.stringify(buildBackup(), null, 2); }
+  catch(e) { console.error('Backup export:', e); toast('Export failed: some saved data is unreadable.'); return; }
+  const name = `ironlog-backup-${getTodayStr()}.json`;
+
+  // Installed phone apps handle the share sheet better than a file download
+  if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare) {
+    const file = new File([json], name, { type:'application/json' });
+    if (navigator.canShare({ files:[file] })) {
+      try { await navigator.share({ files:[file] }); toast('Backup exported'); return; }
+      catch(e) { if (e.name==='AbortError') return; }
+    }
+  }
+  const url = URL.createObjectURL(new Blob([json], { type:'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('Backup exported');
+}
+
+// Returns the backup's data, or throws with a message to show the user
+function parseBackup(text) {
+  let b;
+  try { b = JSON.parse(text); } catch { throw new Error('That file is not a valid backup.'); }
+  const isObj = v => !!v && typeof v==='object' && !Array.isArray(v);
+  if (!isObj(b) || b.app!=='ironlog' || !isObj(b.data)) throw new Error('That is not an IronLog backup.');
+  if (!(b.version<=BACKUP_VERSION)) throw new Error('That backup is from a newer version of IronLog.');
+  const d = b.data;
+  const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const listOk = k => d[k]===undefined || (Array.isArray(d[k]) && d[k].every(isObj));
+  const objOk  = k => d[k]===undefined || isObj(d[k]);
+  const ok = isObj(d.ironlog_profile) && typeof d.ironlog_profile.name==='string' && d.ironlog_profile.name
+    && listOk('ironlog_logs') && (d.ironlog_logs||[]).every(l=>isDate(l.date))
+    && listOk('ironlog_templates') && listOk('ironlog_wagers')
+    && objOk('ironlog_goals') && objOk('ironlog_log_draft')
+    && objOk('ironlog_health') && Object.keys(d.ironlog_health||{}).every(isDate);
+  if (!ok) throw new Error('That backup is damaged. Nothing was changed.');
+  return d;
+}
+
+// Replaces everything on this device; puts the old data back if a write fails
+function restoreBackup(data) {
+  clearTimeout(_autoSaveTimer);
+  const before = BACKUP_KEYS.map(k => [k, localStorage.getItem(k)]);
+  try {
+    BACKUP_KEYS.forEach(k => localStorage.removeItem(k));
+    BACKUP_KEYS.forEach(k => {
+      if (data[k]===undefined) return;
+      localStorage.setItem(k, k==='ironlog_theme' ? String(data[k]) : JSON.stringify(data[k]));
+    });
+  } catch(e) {
+    BACKUP_KEYS.forEach(k => localStorage.removeItem(k));
+    before.forEach(([k,v]) => { if (v!==null) localStorage.setItem(k, v); });
+    throw new Error('Not enough storage for that backup. Nothing was changed.');
+  }
+}
+
+async function importBackup(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const data = parseBackup(await file.text());
+    const n = (data.ironlog_logs||[]).length;
+    const now = getLogs().length;
+    const days = c => `${c} logged day${c===1?'':'s'}`;
+    if (getProfile() && !confirm(`Replace everything on this device (${days(now)}) with this backup (${days(n)})? This can't be undone.`)) return;
+    restoreBackup(data);
+    location.reload();
+  } catch(e) { console.error('Backup import:', e); toast(e.message); }
+}
+
+function openBackupModal() {
+  document.getElementById('menu-overlay')?.classList.remove('open');
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <h2>Backup</h2>
+      <p style="color:var(--text2);font-size:13px;margin-bottom:14px">Your workouts, health log, goals, templates and photos are saved only on this device. Export a file to keep a copy or move to another device.</p>
+      <button class="btn btn-primary" id="backup-export" style="width:100%;margin-bottom:8px">Export backup</button>
+      <button class="btn btn-ghost" id="backup-import" style="width:100%;margin-bottom:8px">Import backup</button>
+      <input type="file" id="backup-file" accept=".json,application/json" style="display:none">
+      <button class="btn btn-ghost" id="backup-close" style="width:100%">Close</button>
+    </div>`;
+  const file = overlay.querySelector('#backup-file');
+  overlay.querySelector('#backup-export').addEventListener('click', exportBackup);
+  overlay.querySelector('#backup-import').addEventListener('click', () => file.click());
+  file.addEventListener('change', () => importBackup(file));
+  overlay.querySelector('#backup-close').addEventListener('click', () => overlay.remove());
+  overlay.addEventListener('click', e => { if(e.target===overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-const CACHE = 'ironlog-v6';
+const CACHE = 'ironlog-v7';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.json'];
 
 self.addEventListener('install', e => {

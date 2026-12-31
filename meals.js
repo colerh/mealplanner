@@ -1,32 +1,13 @@
-// ── Icon system (Lucide, MIT) ─────────────────────────────────────────────────
-const IC = {
-  book:     '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5V6.5"/>',
-  box:      '<path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v9l9 5 9-5V8"/><path d="M12 13v9"/>',
-  cart:     '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h2l2.4 12.2a2 2 0 0 0 2 1.6H18a2 2 0 0 0 2-1.6L21.5 7H5.5"/>',
-  calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-  check:    '<polyline points="20 6 9 17 4 12"/>',
-  x:        '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-};
-function svgI(name, size = 16, color = 'currentColor') {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true">${IC[name] || ''}</svg>`;
-}
+// ── Meals: recipes, pantry, plan, shopping, Kroger, sync, reminders ──────────
 
 // ── Storage ───────────────────────────────────────────────────────────────────
 // Keys included in cross-device sync (see the SYNC section below). Kroger
-// tokens and the per-device theme are deliberately excluded — tokens because
-// the sync store has no real access control, theme because it's a per-device
-// preference, not app data.
+// tokens, the theme and everything under ironlog_* are deliberately excluded:
+// the sync store has no real access control, so tokens and workout/health data
+// must never be sent there.
 const SYNCED_KEYS = new Set(['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_aisleMap', 'mealplanner_mealTemplates', 'mealplanner_pushPrefs', 'mealplanner_cookLog', 'mealplanner_collections']);
 let suppressSyncPush = false;
-let syncDirty = false; // true when this device has local edits not yet pushed
-
-const ls = {
-  get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set: (k, v) => {
-    localStorage.setItem(k, JSON.stringify(v));
-    if (SYNCED_KEYS.has(k) && !suppressSyncPush) { syncDirty = true; scheduleSyncPush(); }
-  },
-};
+ls.onWrite = k => { if (SYNCED_KEYS.has(k) && !suppressSyncPush) scheduleSyncPush(); };
 
 const getRecipes  = () => ls.get('mealplanner_recipes') || [];
 const setRecipes  = v  => ls.set('mealplanner_recipes', v);
@@ -46,8 +27,8 @@ const setKrogerAppToken = v  => ls.set('mealplanner_kroger_app_token', v);
 
 // ── Aisle / section grouping ─────────────────────────────────────────────────
 // Store-agnostic (not tied to any one retailer's catalog). A learned map of
-// ingredient name -> aisle key is kept so the app gets smarter about your
-// shopping list layout over time instead of needing a live store catalog.
+// ingredient name -> aisle key remembers your corrections; anything not
+// corrected is guessed from its name on the fly.
 const AISLE_ORDER = ['produce', 'dairy', 'meat', 'bakery', 'frozen', 'pantry', 'beverages', 'household', 'other'];
 const AISLE_LABELS = {
   produce: '🥦 Produce', dairy: '🥛 Dairy & Eggs', meat: '🥩 Meat & Seafood',
@@ -76,12 +57,8 @@ const getAisleMap = () => ls.get('mealplanner_aisleMap') || {};
 const setAisleMap = v => ls.set('mealplanner_aisleMap', v);
 function resolveAisle(name) {
   const key = normalizeIngredientName(name);
-  const map = getAisleMap();
-  if (map[key]) return map[key];
-  const guess = guessAisle(name);
-  map[key] = guess;
-  setAisleMap(map);
-  return guess;
+  const saved = getAisleMap()[key];
+  return AISLE_LABELS[saved] ? saved : guessAisle(name);
 }
 function setIngredientAisle(name, aisle) {
   const map = getAisleMap();
@@ -254,10 +231,6 @@ function setMealPlanEntry(date, mealSlot, recipeId) {
   setMealPlan(all);
 }
 
-// ── Date helpers ────────────────────────────────────────────────────────────
-function pad2(n) { return String(n).padStart(2, '0'); }
-function toISODate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
-function getTodayStr() { return toISODate(new Date()); }
 function startOfWeek(date, weekStartsOn = 1) {
   const d = new Date(date);
   const day = d.getDay();
@@ -266,7 +239,6 @@ function startOfWeek(date, weekStartsOn = 1) {
   d.setHours(0, 0, 0, 0);
   return d;
 }
-function addDays(date, n) { const d = new Date(date); d.setDate(d.getDate() + n); return d; }
 function fmtDayLabel(date) { return date.toLocaleDateString(undefined, { weekday: 'short' }); }
 function fmtDateLabel(date) { return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
 
@@ -403,90 +375,6 @@ function cleanIngredientSearchTerm(name) {
   return s || String(name || '').trim();
 }
 
-// ── UI helpers ────────────────────────────────────────────────────────────────
-function escapeHtml(str) {
-  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-function toast(msg, type = '') {
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.className = `toast show ${type}`.trim();
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
-}
-
-function openModal(innerHtml, { onMount } = {}) {
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
-  overlay.innerHTML = `<div class="modal">${innerHtml}</div>`;
-  const close = () => overlay.remove();
-  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
-  document.body.appendChild(overlay);
-  if (onMount) onMount(overlay.querySelector('.modal'), close);
-  return close;
-}
-
-function confirmDialog(message) {
-  return new Promise(resolve => {
-    openModal(`
-      <h3>Confirm</h3>
-      <p style="color:var(--text2);font-size:13px;margin-bottom:18px">${escapeHtml(message)}</p>
-      <div class="btn-row">
-        <button class="btn btn-outline flex-1" data-a="cancel">Cancel</button>
-        <button class="btn btn-danger flex-1" data-a="ok">Confirm</button>
-      </div>
-    `, {
-      onMount(modal, close) {
-        modal.querySelector('[data-a=cancel]').addEventListener('click', () => { close(); resolve(false); });
-        modal.querySelector('[data-a=ok]').addEventListener('click', () => { close(); resolve(true); });
-      },
-    });
-  });
-}
-
-function promptModal(title, placeholder = '') {
-  return new Promise(resolve => {
-    openModal(`
-      <h3>${escapeHtml(title)}</h3>
-      <div class="field"><input type="text" id="prompt-input" placeholder="${escapeHtml(placeholder)}"></div>
-      <div class="btn-row">
-        <button class="btn btn-outline flex-1" data-a="cancel">Cancel</button>
-        <button class="btn btn-primary flex-1" data-a="ok">OK</button>
-      </div>
-    `, {
-      onMount(modal, close) {
-        const input = modal.querySelector('#prompt-input');
-        input.focus();
-        const submit = val => { close(); resolve(val); };
-        modal.querySelector('[data-a=cancel]').addEventListener('click', () => submit(null));
-        modal.querySelector('[data-a=ok]').addEventListener('click', () => submit(input.value.trim() || null));
-        input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(input.value.trim() || null); });
-      },
-    });
-  });
-}
-
-// ── Tabs ────────────────────────────────────────────────────────────────────
-let activeTab = 'plan';
-function showTab(id) {
-  if (activeTab === 'tv' && id !== 'tv') stopTvDashboard();
-  activeTab = id;
-  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-  document.getElementById('tab-' + id)?.classList.add('active');
-  document.querySelectorAll('#sidebar .nav-item[data-tab], #bottom-nav .nav-item[data-tab]').forEach(n =>
-    n.classList.toggle('active', n.dataset.tab === id));
-  document.getElementById('menu-overlay')?.classList.remove('open');
-  if (id === 'plan')     renderPlanTab();
-  if (id === 'recipes')  renderRecipesTab();
-  if (id === 'pantry')   renderPantryTab();
-  if (id === 'shopping') renderShoppingTab();
-  if (id === 'settings') renderSettingsTab();
-  if (id === 'tv')       renderTvTab();
-}
-function refreshCurrentTab() { showTab(activeTab); }
-function openMenu() { document.getElementById('menu-overlay').classList.add('open'); }
-
 // ── RECIPES ───────────────────────────────────────────────────────────────────
 let recipeView = { mode: 'list', id: null, draft: null };
 
@@ -511,7 +399,7 @@ function renderRecipeList(tab) {
   function collectionsRowHtml() {
     const collections = getCollections();
     return `<div class="btn-row" style="margin-bottom:12px">
-      ${collections.map(c => `<button class="btn btn-ghost btn-sm col-filter" data-col="${c.id}">📁 ${escapeHtml(c.name)}</button>`).join('')}
+      ${collections.map(c => `<button class="btn btn-ghost btn-sm col-filter" data-col="${escapeHtml(c.id)}">📁 ${escapeHtml(c.name)}</button>`).join('')}
       <button class="btn btn-ghost btn-sm" id="new-collection-chip">+ Collection</button>
     </div>`;
   }
@@ -578,7 +466,7 @@ function renderRecipeList(tab) {
       if ((r.tags || []).length) metaParts.push(escapeHtml(r.tags.slice(0, 2).join(', ')));
       if (count) metaParts.push(`Cooked ${count}x`);
       return `
-      <div class="recipe-card" data-id="${r.id}">
+      <div class="recipe-card" data-id="${escapeHtml(r.id)}">
         ${r.photoUrl ? `<img class="recipe-thumb" src="${escapeHtml(r.photoUrl)}" alt="" onerror="this.outerHTML='<div class=&quot;recipe-thumb&quot;>🍽️</div>'">` : `<div class="recipe-thumb">🍽️</div>`}
         <div class="recipe-card-body">
           <div class="title">${r.favorite ? '⭐ ' : ''}${escapeHtml(r.title)}</div>
@@ -745,31 +633,6 @@ function instructionRowHtml(step = '', idx = 0) {
     </div>`;
 }
 
-// Downscales/compresses an uploaded photo client-side before storing it as a
-// base64 data URI — localStorage has a few MB of headroom total, so a handful
-// of unresized phone photos would eat through that fast.
-function resizeImageFile(file, maxDim = 640, quality = 0.75) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        let { width, height } = img;
-        if (width > height && width > maxDim) { height = Math.round(height * maxDim / width); width = maxDim; }
-        else if (height >= width && height > maxDim) { width = Math.round(width * maxDim / height); height = maxDim; }
-        const canvas = document.createElement('canvas');
-        canvas.width = width; canvas.height = height;
-        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = () => reject(new Error('Could not load image.'));
-      img.src = reader.result;
-    };
-    reader.onerror = () => reject(new Error('Could not read file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function renderRecipeForm(tab, id, draft) {
   const editing = !!id;
   let recipe = editing ? getRecipe(id) : draft;
@@ -899,6 +762,7 @@ function renderRecipeForm(tab, id, draft) {
       fat: tab.querySelector('#f-nutrition-fat').value.trim(),
     };
     const saved = {
+      ...(editing ? getRecipe(id) : {}), // keep favorite, collections and anything else the form doesn't show
       id: id || uuid(), title,
       sourceUrl: tab.querySelector('#f-source').value.trim(),
       videoUrl: tab.querySelector('#f-video').value.trim(),
@@ -923,7 +787,7 @@ function renderRecipeDetail(tab, id) {
   tab.innerHTML = `
     ${recipe.photoUrl ? (
       recipe.videoUrl
-        ? `<a href="${escapeHtml(recipe.videoUrl)}" target="_blank" rel="noopener" title="Watch video"><img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.closest('a').remove()"></a>`
+        ? `<a href="${escapeHtml(safeUrl(recipe.videoUrl))}" target="_blank" rel="noopener" title="Watch video"><img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.closest('a').remove()"></a>`
         : `<img class="recipe-hero" src="${escapeHtml(recipe.photoUrl)}" alt="" onerror="this.remove()">`
     ) : ''}
     <div class="top-bar">
@@ -935,8 +799,8 @@ function renderRecipeDetail(tab, id) {
     </div>
     <div class="text-dim text-small" style="margin-bottom:14px">
       ${recipe.servings ? `${escapeHtml(String(recipe.servings))} servings` : ''}
-      ${recipe.sourceUrl ? ` · <a href="${escapeHtml(recipe.sourceUrl)}" target="_blank" rel="noopener">source</a>` : ''}
-      ${recipe.videoUrl ? ` · <a href="${escapeHtml(recipe.videoUrl)}" target="_blank" rel="noopener">video</a>` : ''}
+      ${recipe.sourceUrl ? ` · <a href="${escapeHtml(safeUrl(recipe.sourceUrl))}" target="_blank" rel="noopener">source</a>` : ''}
+      ${recipe.videoUrl ? ` · <a href="${escapeHtml(safeUrl(recipe.videoUrl))}" target="_blank" rel="noopener">video</a>` : ''}
       ${count ? ` · Cooked ${count}x` : ''}
     </div>
     ${(recipe.tags || []).length ? `<div class="tags" style="margin-bottom:14px">${recipe.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
@@ -1019,7 +883,7 @@ function openCollectionsPicker(recipeId) {
         const recipe = getRecipe(recipeId);
         const memberIds = new Set(recipe?.collectionIds || []);
         listEl.innerHTML = cols.length ? cols.map(c => `
-          <div class="pantry-row" data-id="${c.id}" style="cursor:pointer">
+          <div class="pantry-row" data-id="${escapeHtml(c.id)}" style="cursor:pointer">
             <div class="name-col"><div class="name">${escapeHtml(c.name)}</div></div>
             <div class="checkbox ${memberIds.has(c.id) ? 'checked' : ''}" data-toggle>${memberIds.has(c.id) ? svgI('check', 13, '#0f1117') : ''}</div>
             <button class="remove-row-btn" data-delete>&times;</button>
@@ -1265,7 +1129,7 @@ async function importRecipeFromUrl(url) {
 function openExpiryPicker(name, currentValue, onDone) {
   openModal(`
     <h3>Expiration for "${escapeHtml(name)}"</h3>
-    <div class="field"><input type="date" id="expiry-input" value="${currentValue || ''}"></div>
+    <div class="field"><input type="date" id="expiry-input" value="${escapeHtml(currentValue || '')}"></div>
     <div class="btn-row mt-8">
       ${currentValue ? '<button class="btn btn-outline flex-1" data-a="clear">Clear</button>' : ''}
       <button class="btn btn-primary flex-1" data-a="save">Save</button>
@@ -1583,7 +1447,7 @@ function pickRecipeModal(onPick) {
         const filtered = recipes.filter(r => r.title.toLowerCase().includes(filter.toLowerCase()));
         listEl.innerHTML = filtered.map(r => {
           const count = cookCount(r.id);
-          return `<div class="pantry-row" data-id="${r.id}" style="cursor:pointer"><div class="name">${r.favorite ? '⭐ ' : ''}${escapeHtml(r.title)}</div><span class="text-dim text-small">${count ? `${count}x · ` : ''}${(r.ingredients || []).length} ing</span></div>`;
+          return `<div class="pantry-row" data-id="${escapeHtml(r.id)}" style="cursor:pointer"><div class="name">${r.favorite ? '⭐ ' : ''}${escapeHtml(r.title)}</div><span class="text-dim text-small">${count ? `${count}x · ` : ''}${(r.ingredients || []).length} ing</span></div>`;
         }).join('') || '<p class="text-dim text-small">No matches.</p>';
         listEl.querySelectorAll('[data-id]').forEach(el => el.addEventListener('click', () => { onPick(el.dataset.id); close(); }));
       }
@@ -1627,15 +1491,16 @@ function slotRowHtml(dateISO, slot, mealPlan, recipesById, templates, isToday) {
           <div class="suggested-tag">💡 Suggested</div>
           <div class="slot-content">${slotContentHtml(suggestedRecipe)}</div>
         </div>
-        <button class="btn btn-primary btn-sm" data-accept-suggestion="${suggestedRecipe.id}">Use</button>
+        <button class="btn btn-primary btn-sm" data-accept-suggestion="${escapeHtml(suggestedRecipe.id)}">Use</button>
       </div>`;
   }
   return `
     <div class="slot-row ${recipe ? 'filled' : ''} ${isToday ? 'today' : ''}" data-date="${dateISO}" data-slot="${slot}">
       <div class="slot-label">${escapeHtml(slot)}</div>
       <div class="slot-content">${slotContentHtml(recipe)}</div>
-      ${recipe ? `<button class="btn btn-ghost btn-sm btn-icon" data-cook-recipe="${recipe.id}" title="Cook Mode">👨‍🍳</button>` : ''}
+      ${recipe ? `<button class="btn btn-ghost btn-sm btn-icon" data-cook-recipe="${escapeHtml(recipe.id)}" title="Cook Mode">👨‍🍳</button>` : ''}
       ${recipe ? '<button class="remove-row-btn" data-clear-slot>&times;</button>' : ''}
+      ${recipe && dateISO <= getTodayStr() ? ateButtonHtml(dateISO, slot, recipe) : ''}
     </div>`;
 }
 function attachSlotRowHandlers(container, onChange) {
@@ -1646,12 +1511,89 @@ function attachSlotRowHandlers(container, onChange) {
     row.querySelector('[data-clear-slot]')?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, null); onChange(); });
     const acceptBtn = row.querySelector('[data-accept-suggestion]');
     acceptBtn?.addEventListener('click', e => { e.stopPropagation(); setMealPlanEntry(row.dataset.date, row.dataset.slot, acceptBtn.dataset.acceptSuggestion); onChange(); });
+    row.querySelector('[data-ate]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      const entry = getMealPlan().find(p => p.date === row.dataset.date && p.mealSlot === row.dataset.slot);
+      const recipe = entry && getRecipe(entry.recipeId);
+      if (recipe) openAteModal(row.dataset.date, row.dataset.slot, recipe, onChange);
+    });
     const cookBtn = row.querySelector('[data-cook-recipe]');
     cookBtn?.addEventListener('click', e => {
       e.stopPropagation();
       const recipe = getRecipe(cookBtn.dataset.cookRecipe);
       if (recipe) openCookMode(recipe, onChange);
     });
+  });
+}
+
+// ── "Ate this" → health log ─────────────────────────────────────────────────
+// Bridges a planned meal into the Health tab's food log. The log entry keeps
+// mealKey/recipeId so the same meal is updated, never counted twice.
+function parseNutritionValue(raw) {
+  const s = String(raw ?? '').replace(/,(?=\d{3})/g, '');
+  const kcal = s.match(/(\d+(?:\.\d+)?)\s*k?cal/i);
+  const num = kcal ? parseFloat(kcal[1]) : parseFloat(s.match(/\d+(\.\d+)?/)?.[0]);
+  if (!Number.isFinite(num)) return null;
+  return !kcal && /kj/i.test(s) ? num / 4.184 : num;
+}
+const mealKeyFor = (dateISO, slot) => `${dateISO}|${slot}`;
+function findAteEntry(dateISO, slot, recipeId) {
+  return getFoodLog(getHealthDay(dateISO)).find(e => e.mealKey === mealKeyFor(dateISO, slot) && e.recipeId === recipeId) || null;
+}
+function ateButtonHtml(dateISO, slot, recipe) {
+  const e = findAteEntry(dateISO, slot, recipe.id);
+  return `<button class="btn ${e ? 'btn-ghost ate-done' : 'btn-outline'} btn-sm slot-ate" data-ate>${e
+    ? `✓ Ate this · ${Math.round(e.calories || 0)} cal · ${Math.round(e.protein || 0)}g protein`
+    : 'Ate this'}</button>`;
+}
+function openAteModal(dateISO, slot, recipe, onDone) {
+  const existing = findAteEntry(dateISO, slot, recipe.id);
+  const perCal = parseNutritionValue(recipe.nutrition?.calories);
+  const perPro = parseNutritionValue(recipe.nutrition?.protein);
+  const scaled = (per, n) => per === null ? '' : Math.round(per * n);
+  const servings = existing?.servings || 1;
+  openModal(`
+    <h3>Log to Health</h3>
+    <p style="font-weight:700;margin-bottom:12px">${escapeHtml(recipe.title)}</p>
+    <div class="field"><label>Servings eaten</label><input type="number" id="ate-servings" min="0.25" step="0.25" inputmode="decimal" value="${escapeHtml(servings)}"></div>
+    <div class="ate-fields">
+      <div class="field"><label>Calories</label><input type="number" id="ate-cal" min="0" inputmode="numeric" value="${escapeHtml(existing ? existing.calories : scaled(perCal, servings))}"></div>
+      <div class="field"><label>Protein (g)</label><input type="number" id="ate-pro" min="0" inputmode="numeric" value="${escapeHtml(existing ? existing.protein : scaled(perPro, servings))}"></div>
+    </div>
+    ${perCal === null || perPro === null ? '<p class="text-dim text-small" style="margin-bottom:12px">This recipe is missing some nutrition info. Fill in what you know, or add it to the recipe.</p>' : ''}
+    <div class="btn-row">
+      <button class="btn btn-outline flex-1" data-a="${existing ? 'remove' : 'cancel'}">${existing ? 'Remove' : 'Cancel'}</button>
+      <button class="btn btn-primary flex-1" data-a="save">${existing ? 'Update' : 'Log it'}</button>
+    </div>
+  `, {
+    onMount(modal, close) {
+      const servEl = modal.querySelector('#ate-servings'), calEl = modal.querySelector('#ate-cal'), proEl = modal.querySelector('#ate-pro');
+      servEl.addEventListener('input', () => {
+        const n = parseFloat(servEl.value);
+        if (!(n > 0)) return;
+        if (perCal !== null) calEl.value = scaled(perCal, n);
+        if (perPro !== null) proEl.value = scaled(perPro, n);
+      });
+      const write = entry => {
+        const log = getFoodLog(getHealthDay(dateISO)).slice();
+        const i = log.findIndex(e => e.mealKey === mealKeyFor(dateISO, slot) && e.recipeId === recipe.id);
+        if (entry && i >= 0) log[i] = entry;
+        else if (entry) log.push(entry);
+        else if (i >= 0) log.splice(i, 1);
+        saveHealthDay(dateISO, { foodLog: log });
+        close();
+        onDone?.();
+      };
+      modal.querySelector('[data-a=cancel]')?.addEventListener('click', close);
+      modal.querySelector('[data-a=remove]')?.addEventListener('click', () => { write(null); toast('Removed from your health log.'); });
+      modal.querySelector('[data-a=save]').addEventListener('click', () => {
+        const n = parseFloat(servEl.value), calories = parseFloat(calEl.value) || 0, protein = parseFloat(proEl.value) || 0;
+        if (!(n > 0)) { toast('Enter how many servings you ate.', 'error'); return; }
+        if (!calories && !protein) { toast('Enter calories or protein.', 'error'); return; }
+        write({ note: recipe.title + (n === 1 ? '' : ` (${n} servings)`), calories, protein, servings: n, recipeId: recipe.id, mealKey: mealKeyFor(dateISO, slot) });
+        toast('Added to your health log.', 'success');
+      });
+    },
   });
 }
 
@@ -1728,9 +1670,9 @@ function drawTodayView(content) {
           return `
           <div class="pantry-row" style="flex-wrap:wrap">
             <div class="name-col"><div class="name">${escapeHtml(p.ingredientName)}</div></div>
-            ${p.status === 'low' || p.status === 'out' ? `<span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${p.status}</span>` : ''}
+            ${p.status === 'low' || p.status === 'out' ? `<span class="badge ${p.status === 'out' ? 'badge-red' : 'badge-amber'}">${escapeHtml(p.status)}</span>` : ''}
             ${expiry.soon ? `<span class="badge ${expiry.cls === 'expired' ? 'badge-red' : 'badge-amber'}">${expiry.label}</span>` : ''}
-            ${useItUp.length ? `<div class="use-it-up-row">Use it up: ${useItUp.map(r => `<button class="btn btn-ghost btn-sm use-it-up-btn" data-recipe="${r.id}">${escapeHtml(r.title)}</button>`).join('')}</div>` : ''}
+            ${useItUp.length ? `<div class="use-it-up-row">Use it up: ${useItUp.map(r => `<button class="btn btn-ghost btn-sm use-it-up-btn" data-recipe="${escapeHtml(r.id)}">${escapeHtml(r.title)}</button>`).join('')}</div>` : ''}
           </div>`;
         }).join('') : '<p class="text-dim text-small">Nothing low, out, or expiring soon. 🎉</p>'}
       </div>
@@ -1813,7 +1755,7 @@ function renderTvTab() {
             ${pantryAlerts.length ? pantryAlerts.map(p => {
               const expiry = expiryInfo(p);
               const isRed = p.status === 'out' || expiry.cls === 'expired';
-              return `<div class="tv-row"><span>${escapeHtml(p.ingredientName)}</span><span class="tv-tag ${isRed ? 'tv-tag-red' : 'tv-tag-amber'}">${p.status !== 'have' ? p.status : expiry.label}</span></div>`;
+              return `<div class="tv-row"><span>${escapeHtml(p.ingredientName)}</span><span class="tv-tag ${isRed ? 'tv-tag-red' : 'tv-tag-amber'}">${p.status !== 'have' ? escapeHtml(p.status) : expiry.label}</span></div>`;
             }).join('') : '<div class="tv-empty">All good 🎉</div>'}
           </div>
           <div class="tv-panel">
@@ -2519,67 +2461,156 @@ async function openKrogerReview() {
 
 // ── SYNC (loose cross-device account) ───────────────────────────────────────
 // No passwords, no real user identity — a user-chosen "sync code" maps to
-// one JSON blob (via netlify/functions/sync.js + Netlify Blobs) holding
-// recipes/pantry/meal plan/shopping list/settings. Whoever has the code can
+// one JSON blob (via netlify/functions/sync.js + Netlify Blobs) holding the
+// meal data listed in SYNC_FIELDS. Whoever has the code can
 // read or overwrite that blob; that's the accepted tradeoff for skipping
-// real accounts. Kroger tokens are never included in what's synced.
+// real accounts. Kroger tokens and workout/health data are never synced.
 const getSyncCode = () => ls.get('mealplanner_sync_code') || '';
 const getSyncMeta = () => ls.get('mealplanner_sync_meta') || {};
 function setSyncCode(code) { localStorage.setItem('mealplanner_sync_code', JSON.stringify(code)); }
-function clearSyncCode() { localStorage.removeItem('mealplanner_sync_code'); localStorage.removeItem('mealplanner_sync_meta'); }
+function clearSyncCode() { localStorage.removeItem('mealplanner_sync_code'); localStorage.removeItem('mealplanner_sync_meta'); localStorage.removeItem('mealplanner_sync_base'); }
 function setSyncMeta(meta) { localStorage.setItem('mealplanner_sync_meta', JSON.stringify({ ...getSyncMeta(), ...meta })); }
 
-function buildSyncPayload() {
-  return {
-    recipes: getRecipes(), pantry: getPantry(), mealPlan: getMealPlan(),
-    shoppingList: getShopping(), settings: getSettings(),
-    updatedAt: new Date().toISOString(),
-  };
-}
+// Payload field -> storage key, plus how to identify one item in a list.
+// recipes / mealPlan / shoppingList are read by push-send.js: keep the names.
+const SYNC_FIELDS = {
+  recipes:       { key: 'mealplanner_recipes',       id: r => r.id },
+  pantry:        { key: 'mealplanner_pantry',        id: p => String(p.ingredientName).toLowerCase() },
+  mealPlan:      { key: 'mealplanner_mealplan',      id: e => `${e.date}|${e.mealSlot}` },
+  shoppingList:  { key: 'mealplanner_shopping',      id: i => `${i.source}|${String(i.ingredientName).toLowerCase()}` },
+  settings:      { key: 'mealplanner_settings' },
+  aisleMap:      { key: 'mealplanner_aisleMap' },
+  mealTemplates: { key: 'mealplanner_mealTemplates', id: t => t.id },
+  pushPrefs:     { key: 'mealplanner_pushPrefs' },
+  cookLog:       { key: 'mealplanner_cookLog',       id: e => e.id },
+  collections:   { key: 'mealplanner_collections',   id: c => c.id },
+};
 
-function applySyncPayload(data) {
-  suppressSyncPush = true;
-  try {
-    if (data.recipes !== undefined) setRecipes(data.recipes);
-    if (data.pantry !== undefined) setPantry(data.pantry);
-    if (data.mealPlan !== undefined) setMealPlan(data.mealPlan);
-    if (data.shoppingList !== undefined) setShopping(data.shoppingList);
-    if (data.settings !== undefined) setSettings(data.settings);
-  } finally {
-    suppressSyncPush = false;
+// Lists are keyed by item id and objects by property, so both merge the same
+// way. A repeated id gets a counter so duplicates (two "milk"s) all survive.
+function syncEntries(value, field) {
+  if (!field.id) return new Map(Object.entries(value || {}));
+  const map = new Map();
+  (value || []).forEach(item => {
+    const id = String(field.id(item));
+    let k = id, n = 1;
+    while (map.has(k)) k = `${id}#${++n}`;
+    map.set(k, item);
+  });
+  return map;
+}
+function hashItem(v) {
+  const s = JSON.stringify(v) ?? '';
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return `${h.toString(36)}.${s.length}`;
+}
+// Fingerprints of the last state this device and the server agreed on. That's
+// what lets a merge tell "added here" from "deleted there".
+function buildSyncBase(data) {
+  const base = {};
+  for (const [name, field] of Object.entries(SYNC_FIELDS)) {
+    if (data[name] === undefined) continue;
+    base[name] = Object.fromEntries([...syncEntries(data[name], field)].map(([k, v]) => [k, hashItem(v)]));
   }
-  syncDirty = false; // just accepted the remote snapshot as current truth
+  return base;
+}
+const getSyncBase = () => ls.get('mealplanner_sync_base') || {};
+const setSyncBase = data => ls.set('mealplanner_sync_base', buildSyncBase(data));
+
+// Three-way merge of one field. With no base (first sync on this device, or a
+// field older versions never sent) nothing is ever dropped: it's a union, and
+// the server's copy wins where both have the same item.
+function mergeSyncField(field, base, local, remote) {
+  if (remote === undefined || remote === null) return local;
+  if (local === undefined || local === null) return remote;
+  const L = syncEntries(local, field), R = syncEntries(remote, field);
+  const baseHash = k => (base && Object.hasOwn(base, k) ? base[k] : undefined);
+  const changedSinceBase = (k, item) => baseHash(k) === undefined || hashItem(item) !== baseHash(k);
+
+  // The server's order wins, or two devices would keep re-uploading the same
+  // items to each other in a different order. Items only this device has stay
+  // where they were added: newest recipes on top, shopping items at the end.
+  const top = [], middle = [], bottom = [];
+  let seenShared = false;
+  for (const [k, item] of L) {
+    if (R.has(k)) seenShared = true;
+    else if (changedSinceBase(k, item)) (seenShared ? bottom : top).push([k, item]); // otherwise deleted elsewhere
+  }
+  for (const [k, item] of R) {
+    if (L.has(k)) middle.push([k, baseHash(k) !== undefined && changedSinceBase(k, L.get(k)) ? L.get(k) : item]);
+    else if (changedSinceBase(k, item)) middle.push([k, item]); // otherwise deleted here
+  }
+  const out = new Map([...top, ...middle, ...bottom]);
+  return field.id ? [...out.values()] : Object.fromEntries(out);
 }
 
-async function pushSyncData() {
+function buildSyncPayload() {
+  const data = {};
+  for (const [name, field] of Object.entries(SYNC_FIELDS)) {
+    const v = ls.get(field.key);
+    if (v !== null) data[name] = v;
+  }
+  return data;
+}
+
+async function syncRequest(options, query = '') {
+  const res = await fetch('/api/sync' + query, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Sync failed (${res.status})`);
+  return body;
+}
+
+async function runSync() {
   const code = getSyncCode();
-  if (!code) return;
-  const payload = buildSyncPayload();
-  const res = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, data: payload }) });
-  if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || `Sync push failed (${res.status})`); }
-  syncDirty = false;
-  setSyncMeta({ lastSyncedAt: payload.updatedAt, lastError: null });
+  if (!code) return { changed: false };
+  const { data: remote } = await syncRequest({}, '?code=' + encodeURIComponent(code));
+  if (getSyncCode() !== code) return { changed: false }; // stopped or switched meanwhile
+
+  let changed = false;
+  const local = buildSyncPayload(), merged = {};
+  if (remote) {
+    const base = getSyncBase();
+    suppressSyncPush = true;
+    try {
+      for (const [name, field] of Object.entries(SYNC_FIELDS)) {
+        const value = mergeSyncField(field, base[name], local[name], remote[name]);
+        if (value === undefined) continue;
+        merged[name] = value;
+        if (JSON.stringify(value) !== JSON.stringify(local[name])) { ls.set(field.key, value); changed = true; }
+      }
+    } finally { suppressSyncPush = false; }
+    setSyncBase(remote);
+  } else Object.assign(merged, local);
+
+  let updatedAt = remote?.updatedAt;
+  if (!remote || Object.keys(merged).some(k => JSON.stringify(merged[k]) !== JSON.stringify(remote[k]))) {
+    updatedAt = new Date().toISOString();
+    await syncRequest({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, data: { ...merged, updatedAt } }) });
+    if (getSyncCode() !== code) return { changed };
+    setSyncBase(merged);
+  }
+  setSyncMeta({ lastSyncedAt: updatedAt, lastError: null });
+  return { changed, initialized: !remote };
 }
 
+// One sync at a time; a request made mid-sync runs after the current one.
+let syncChain = Promise.resolve();
+function syncNow() {
+  clearTimeout(syncPushTimer);
+  const run = syncChain.then(runSync).catch(err => { if (getSyncCode()) setSyncMeta({ lastError: err.message }); throw err; });
+  syncChain = run.catch(() => {});
+  return run;
+}
+function syncInBackground() {
+  if (!getSyncCode()) return;
+  syncNow().then(r => { if (r.changed) refreshAfterSync(); }).catch(err => console.warn('sync failed', err));
+}
 let syncPushTimer = null;
 function scheduleSyncPush() {
   if (!getSyncCode()) return;
   clearTimeout(syncPushTimer);
-  syncPushTimer = setTimeout(() => {
-    pushSyncData().catch(err => { console.warn('sync push failed', err); setSyncMeta({ lastError: err.message }); });
-  }, 1500);
-}
-
-async function pullSyncData() {
-  const code = getSyncCode();
-  if (!code) return { pulled: false };
-  const res = await fetch('/api/sync?code=' + encodeURIComponent(code));
-  if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || `Sync pull failed (${res.status})`); }
-  const { data } = await res.json();
-  if (!data) { await pushSyncData(); return { pulled: false, initialized: true }; }
-  applySyncPayload(data);
-  setSyncMeta({ lastSyncedAt: data.updatedAt, lastError: null });
-  return { pulled: true };
+  syncPushTimer = setTimeout(syncInBackground, 1500);
 }
 
 function normalizeSyncCode(raw) {
@@ -2664,6 +2695,16 @@ function renderSettingsTab() {
 
   content.innerHTML = `
     <div class="card">
+      <h2>Profile &amp; Appearance</h2>
+      <div class="btn-row" style="align-items:center">
+        ${getProfile()
+          ? `<div class="lb-avatar" style="background:${safeColor(getProfile().color)};cursor:default">${escapeHtml(initialOf(getProfile().name))}</div><strong class="flex-1">${escapeHtml(getProfile().name)}</strong>`
+          : '<button class="btn btn-primary btn-sm" id="set-profile-btn">Set Your Name</button>'}
+        <button class="theme-toggle" data-theme-toggle>${themeLabel()}</button>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>Meal Slots</h2>
       <p class="text-dim text-small" style="margin-bottom:10px">Comma separated, in order shown on the weekly plan.</p>
       <div class="field"><input type="text" id="meal-slots-input" value="${escapeHtml(settings.mealSlots.join(', '))}"></div>
@@ -2692,7 +2733,7 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>Sync Across Devices</h2>
-      <p class="text-dim text-small" style="margin-bottom:10px">Enter the same code on another device (phone, laptop) to share your recipes, pantry, plan, and shopping list. This isn't a password — anyone with the code can read or overwrite that data, so it's meant for your own devices only, not real account security.</p>
+      <p class="text-dim text-small" style="margin-bottom:10px">Enter the same code on another device (phone, laptop) to share your recipes, pantry, plan, and shopping list. Workouts and health data are never synced; use a backup file to move those. This isn't a password — anyone with the code can read or overwrite that data, so it's meant for your own devices only, not real account security.</p>
       ${syncCode ? `
         <div class="kroger-status connected">● Syncing as "<strong>${escapeHtml(syncCode)}</strong>"</div>
         <div id="sync-status" class="text-dim text-small mt-8">${escapeHtml(syncStatusText)}</div>
@@ -2735,10 +2776,10 @@ function renderSettingsTab() {
 
     <div class="card">
       <h2>Backup</h2>
-      <p class="text-dim text-small" style="margin-bottom:10px">All data lives in this browser's local storage. Export a backup occasionally, or move data to another device.</p>
+      <p class="text-dim text-small" style="margin-bottom:10px">Workouts, health log, photos, recipes, pantry and plans live in this browser. Export a file now and then, or use it to move to another device. Importing also accepts older IronLog and MealPlanner backups.</p>
       <div class="btn-row">
-        <button class="btn btn-outline btn-sm" id="export-btn">Export JSON</button>
-        <label class="btn btn-outline btn-sm" style="cursor:pointer">Import JSON<input type="file" id="import-input" accept="application/json" style="display:none"></label>
+        <button class="btn btn-outline btn-sm" id="export-btn">Export Backup</button>
+        <label class="btn btn-outline btn-sm" style="cursor:pointer">Import Backup<input type="file" id="import-input" accept="application/json" style="display:none"></label>
       </div>
     </div>
 
@@ -2761,7 +2802,7 @@ function renderSettingsTab() {
     const listEl = content.querySelector('#meal-templates-list');
     if (!templates.length) { listEl.innerHTML = '<p class="text-dim text-small">None yet.</p>'; return; }
     listEl.innerHTML = templates.map(t => `
-      <div class="pantry-row" data-id="${t.id}">
+      <div class="pantry-row" data-id="${escapeHtml(t.id)}">
         <div class="name">${DOW_LABELS[t.dayOfWeek]} · ${escapeHtml(t.mealSlot)} · ${escapeHtml(recipesById[t.recipeId]?.title || '(deleted recipe)')}</div>
         <button class="remove-row-btn" data-remove-template>&times;</button>
       </div>`).join('');
@@ -2835,17 +2876,11 @@ function renderSettingsTab() {
       const btn = content.querySelector('#sync-now-btn');
       btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Syncing...';
       try {
-        clearTimeout(syncPushTimer);
-        // Only push if this device actually has edits the server hasn't seen —
-        // otherwise a no-op push would overwrite genuinely newer data from
-        // another device with a stale copy of what's already on the server.
-        if (syncDirty) await pushSyncData();
-        await pullSyncData();
+        await syncNow();
         toast('Synced.', 'success');
       } catch (err) {
         toast(err.message || 'Sync failed.', 'error');
       }
-      renderSettingsTab();
       refreshCurrentTab();
     });
     content.querySelector('#sync-stop-btn').addEventListener('click', async () => {
@@ -2863,12 +2898,11 @@ function renderSettingsTab() {
       btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Connecting...';
       setSyncCode(code);
       try {
-        const result = await pullSyncData();
-        toast(result.initialized ? 'Sync started — this device is now the source.' : 'Synced from your other device.', 'success');
+        const result = await syncNow();
+        toast(result.initialized ? 'Sync started — this device is now the source.' : 'Combined with your other device.', 'success');
       } catch (err) {
         toast(err.message || 'Could not reach sync. You can retry with Sync Now.', 'error');
       }
-      renderSettingsTab();
       refreshCurrentTab();
     });
   }
@@ -2897,100 +2931,13 @@ function renderSettingsTab() {
     });
   }
 
-  content.querySelector('#export-btn').addEventListener('click', () => {
-    const data = { recipes: getRecipes(), pantry: getPantry(), mealPlan: getMealPlan(), shoppingList: getShopping(), settings: getSettings(), exportedAt: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `mealplanner-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  content.querySelector('#import-input').addEventListener('change', async e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!(await confirmDialog('Import will overwrite all current data. Continue?'))) { e.target.value = ''; return; }
-    try {
-      const data = JSON.parse(await file.text());
-      if (data.recipes) setRecipes(data.recipes);
-      if (data.pantry) setPantry(data.pantry);
-      if (data.mealPlan) setMealPlan(data.mealPlan);
-      if (data.shoppingList) setShopping(data.shoppingList);
-      if (data.settings) setSettings(data.settings);
-      toast('Import complete.', 'success');
-      renderSettingsTab();
-    } catch { toast('Import failed: invalid file.', 'error'); }
-  });
-
+  content.querySelector('#set-profile-btn')?.addEventListener('click', () => openProfileModal(renderSettingsTab));
+  content.querySelector('#export-btn').addEventListener('click', exportBackup);
+  content.querySelector('#import-input').addEventListener('change', e => importBackup(e.target));
   content.querySelector('#wipe-btn').addEventListener('click', async () => {
-    if (await confirmDialog('Erase ALL local data (recipes, pantry, plan, shopping list, Kroger connection)? This also stops syncing on this device, so an erase actually sticks. This cannot be undone.')) {
-      ['mealplanner_recipes', 'mealplanner_pantry', 'mealplanner_mealplan', 'mealplanner_shopping', 'mealplanner_settings', 'mealplanner_kroger_tokens', 'mealplanner_kroger_app_token', 'mealplanner_sync_code', 'mealplanner_sync_meta']
-        .forEach(k => localStorage.removeItem(k));
-      toast('All data erased.');
-      renderSettingsTab();
+    if (await confirmDialog('Erase ALL data on this device, including workouts, health log, photos, recipes, pantry, plans and the Kroger connection? This also stops syncing here, so your other devices keep their copy. This cannot be undone.')) {
+      if (localStorage.getItem('mealplanner_push_enabled_device')) await unsubscribeFromPush().catch(() => {});
+      eraseAllData();
     }
   });
 }
-
-// ── Theme ───────────────────────────────────────────────────────────────────
-function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  localStorage.setItem('mealplanner_theme', theme);
-  document.querySelectorAll('.theme-toggle').forEach(btn => { btn.textContent = theme === 'dark' ? '☀️ Light' : '🌙 Dark'; });
-  const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-  if (statusBarMeta) statusBarMeta.content = theme === 'dark' ? 'black-translucent' : 'default';
-}
-function toggleTheme() { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); }
-
-// ── Init ────────────────────────────────────────────────────────────────────
-let deferredInstallPrompt = null;
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-  document.getElementById('install-btn').style.display = '';
-});
-
-async function checkKrogerOAuthRedirect() {
-  const params = new URLSearchParams(location.search);
-  if (!params.has('code') && !params.has('error')) return;
-  const result = await handleKrogerOAuthRedirect(params);
-  history.replaceState({}, '', location.pathname);
-  toast(result.ok ? 'Kroger account connected.' : `Kroger connect failed: ${result.error}`, result.ok ? 'success' : 'error');
-  showTab('settings');
-}
-
-document.addEventListener('DOMContentLoaded', async () => {
-  applyTheme(localStorage.getItem('mealplanner_theme') || 'light');
-
-  document.querySelectorAll('#sidebar .nav-item[data-tab], #bottom-nav .nav-item[data-tab]').forEach(el => {
-    el.addEventListener('click', () => showTab(el.dataset.tab));
-  });
-  document.getElementById('menu-btn').addEventListener('click', openMenu);
-  document.querySelectorAll('.menu-item[data-tab]').forEach(el => el.addEventListener('click', () => showTab(el.dataset.tab)));
-  document.getElementById('sidebar-theme-btn').addEventListener('click', toggleTheme);
-  document.getElementById('install-btn').addEventListener('click', async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
-    await deferredInstallPrompt.userChoice;
-    deferredInstallPrompt = null;
-    document.getElementById('install-btn').style.display = 'none';
-  });
-
-  await checkKrogerOAuthRedirect();
-  showTab('plan');
-
-  if (getSyncCode()) {
-    pullSyncData().then(result => { if (result.pulled) refreshCurrentTab(); })
-      .catch(err => { console.warn('initial sync pull failed', err); setSyncMeta({ lastError: err.message }); });
-  }
-
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(err => console.warn('sw register failed', err)));
-  }
-
-  const offlineBanner = document.getElementById('offline-banner');
-  const updateOnlineStatus = () => offlineBanner.classList.toggle('show', !navigator.onLine);
-  window.addEventListener('online', updateOnlineStatus);
-  window.addEventListener('offline', updateOnlineStatus);
-  updateOnlineStatus();
-});

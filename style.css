@@ -5,9 +5,11 @@
   --bg:      #f5f2fb;
   --bg2:     #ffffff;
   --bg3:     #f0ecf9;
+  --bg4:     #e3dcf3;
   --border:  #e7e1f5;
   --text:    #241f38;
   --text2:   #8882a6;
+  --text3:   #8882a6;
   --accent:  #f59e0b;
   --accent-2:#fb7185;
   --on-accent: #241404;
@@ -33,15 +35,31 @@
   --bg:     #0f1117;
   --bg2:    #171a24;
   --bg3:    #20232f;
+  --bg4:    #2b2f42;
   --border: #2b2f42;
   --text:   #ece9f7;
   --text2:  #9a95b5;
+  --text3:  #7d789a;
   --card:   #1b1e29;
   --green:  #22c55e;
   --red:    #ef4444;
   --shadow-sm: 0 2px 12px rgba(0,0,0,.35);
   --shadow-md: 0 12px 32px rgba(0,0,0,.5);
   --shadow-accent: 0 10px 24px rgba(245, 158, 11, 0.22);
+}
+
+/* Fitness screens (and their dialogs) use a purple accent, meals keep amber */
+[data-section="fitness"] {
+  --accent:    #6c63ff;
+  --accent-2:  #8b5cf6;
+  --on-accent: #ffffff;
+  --shadow-accent: 0 10px 22px rgba(108, 99, 255, 0.28);
+}
+[data-section="meals"] {
+  --accent:    #f59e0b;
+  --accent-2:  #fb7185;
+  --on-accent: #241404;
+  --shadow-accent: 0 10px 22px rgba(245, 158, 11, 0.28);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -79,6 +97,7 @@ body {
   position: sticky;
   top: 0;
   height: 100vh;
+  overflow-y: auto;
   z-index: 10;
 }
 #sidebar .logo {
@@ -89,11 +108,14 @@ body {
 #sidebar .logo svg { color: var(--accent); }
 #sidebar .nav-item {
   display: flex; align-items: center; gap: 12px;
-  padding: 12px 14px; border-radius: var(--radius-sm); cursor: pointer;
+  padding: 8px 14px; border-radius: var(--radius-sm); cursor: pointer;
   color: var(--text2); font-weight: 600; font-size: 14px;
   text-decoration: none; transition: background .15s, color .15s, transform .1s;
-  min-height: 46px;
+  min-height: 38px;
 }
+.nav-group-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: var(--text2); padding: 12px 14px 4px; }
+#sidebar-profile { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text2); }
+#sidebar-profile[hidden] { display: none; }
 #sidebar .nav-item:hover  { background: var(--bg3); color: var(--text); }
 #sidebar .nav-item:active { transform: scale(.98); }
 #sidebar .nav-item.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); box-shadow: var(--shadow-accent); }
@@ -138,18 +160,29 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 #bottom-nav .nav-item.active { color: var(--accent); background: var(--bg3); }
-#bottom-nav .nav-item.recipes-btn {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: var(--on-accent) !important;
-  border-radius: 999px;
-  width: 58px; height: 58px; min-width: 58px; min-height: 58px;
-  padding: 0; margin-top: -22px;
-  box-shadow: var(--shadow-accent);
-  justify-content: center;
-  border: 4px solid var(--bg2);
+#bottom-nav .nav-item, .menu-item, .subnav-btn { font-family: inherit; border: none; background: none; }
+#bottom-nav .nav-item.active { background: var(--bg3); }
+
+/* ── Meals sub-navigation (mobile; the sidebar lists these on desktop) ── */
+#meals-subnav { display: none; }
+@media (max-width: 700px) {
+  .has-subnav #meals-subnav {
+    display: flex; gap: 4px; margin: calc(var(--sat) + 12px) 14px 0;
+    background: var(--bg3); border-radius: 999px; padding: 4px;
+  }
+  .subnav-btn {
+    flex: 1; padding: 9px 4px; min-height: 40px; border-radius: 999px;
+    font-size: 13px; font-weight: 700; color: var(--text2); cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  .subnav-btn.active { background: var(--card); color: var(--text); box-shadow: var(--shadow-sm); }
 }
-#bottom-nav .nav-item.recipes-btn span { display: none; }
-#bottom-nav .nav-item.recipes-btn:active { transform: scale(.94); }
+
+/* ── "Ate this" on planned meals ─────────────────── */
+.slot-row { flex-wrap: wrap; }
+.slot-ate { flex-basis: 100%; min-height: 38px; padding: 7px 14px; }
+.slot-ate.ate-done { color: var(--green); border-color: transparent; background: rgba(34,197,94,.1); }
+.ate-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 /* ── Mobile ≤ 700px ──────────────────────────────── */
 @media (max-width: 700px) {
@@ -164,6 +197,7 @@ body {
   .toggle-btn   { flex: 1; text-align: center; }
   .modal-overlay { align-items: flex-end; padding: 0; }
   .modal { border-radius: 26px 26px 0 0; padding: 24px 18px calc(22px + var(--sab)); max-height: 92vh; }
+  .has-subnav .tab-content { padding-top: 16px; }
   .field-row { flex-direction: column; gap: 0; align-items: stretch !important; }
   .field-row > .btn { width: 100%; }
 }
@@ -192,7 +226,7 @@ input, select, textarea {
   min-height: 48px; transition: border-color .15s, box-shadow .15s;
   -webkit-appearance: none; appearance: none;
 }
-input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(245,158,11,.12); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 textarea { min-height: 64px; resize: vertical; }
 /* Checkboxes/radios need native checked-state rendering — the generic
    appearance:none reset above (meant for text-style inputs) left them as
@@ -224,7 +258,7 @@ input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.4); cursor
 }
 .btn:active  { transform: scale(.95); }
 .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); box-shadow: var(--shadow-accent); }
-.btn-primary:hover { filter: brightness(1.05); box-shadow: 0 12px 26px rgba(245, 158, 11, 0.4); }
+.btn-primary:hover { filter: brightness(1.05); box-shadow: var(--shadow-accent); }
 .btn-outline { background: var(--card); color: var(--text); border: 1.5px solid var(--border); box-shadow: var(--shadow-sm); }
 .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
 .btn-ghost   { background: transparent; color: var(--text2); border: 1.5px solid var(--border); }
@@ -241,7 +275,7 @@ input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.4); cursor
   padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
   cursor: pointer; border: none; background: transparent; color: var(--text2);
   font-family: inherit; transition: all .15s; min-height: 38px;
-  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap;
 }
 .toggle-btn.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--on-accent); box-shadow: var(--shadow-accent); }
 
@@ -249,13 +283,7 @@ input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.4); cursor
 .progress-bar-wrap { background: var(--bg3); border-radius: 99px; height: 9px; overflow: hidden; margin-top: 7px; }
 .progress-bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .4s ease; max-width: 100%; }
 
-/* ── Onboarding ──────────────────────────────────── */
-#onboarding { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 200; padding: calc(var(--sat)+20px) 20px calc(var(--sab)+20px); }
-.onboarding-box { background: var(--card); box-shadow: var(--shadow-md); border-radius: 28px; padding: 36px 28px; max-width: 420px; width: 100%; text-align: center; }
-.onboarding-box .logo-big { font-size: 48px; margin-bottom: 12px; display:flex; justify-content:center; }
 svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
-.onboarding-box h1 { font-size: 24px; margin-bottom: 6px; }
-.onboarding-box p  { color: var(--text2); margin-bottom: 20px; font-size: 14px; }
 
 /* ── Misc ────────────────────────────────────────── */
 .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
@@ -273,12 +301,12 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
 .toast {
   position: fixed; bottom: calc(var(--nav-h) + var(--sab) + 14px);
   left: 50%; transform: translateX(-50%) translateY(12px);
-  background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 22px;
   padding: 12px 22px; font-size: 13px; font-weight: 700; z-index: 400;
   opacity: 0; transition: all .25s cubic-bezier(.34,1.3,.64,1);
-  white-space: nowrap; pointer-events: none;
+  pointer-events: none; text-align: center; width: max-content;
   box-shadow: var(--shadow-md);
-  max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+  max-width: 90vw;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast.error { border-color: var(--red); color: var(--red); }
@@ -317,7 +345,7 @@ svg.icon { display:inline-block; vertical-align:-3px; flex-shrink:0; }
 [data-theme="dark"] .menu-sheet { box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
 .menu-sheet-title { font-size: 13px; font-weight: 700; color: var(--text2); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 16px; }
 .menu-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 18px; }
-.menu-item { background: var(--card); box-shadow: var(--shadow-sm); border-radius: var(--radius-sm); padding: 18px 10px; display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: pointer; transition: transform .12s, box-shadow .15s; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.menu-item { color: var(--text); background: var(--card); box-shadow: var(--shadow-sm); border-radius: var(--radius-sm); padding: 18px 10px; display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: pointer; transition: transform .12s, box-shadow .15s; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .menu-item:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .menu-item:active { transform: scale(.96); }
 .menu-item-label { font-weight: 700; font-size: 12px; }

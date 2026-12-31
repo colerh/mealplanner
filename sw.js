@@ -1,5 +1,5 @@
-const CACHE = 'mealplanner-v2';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.json'];
+const CACHE = 'ironforge-v1';
+const SHELL = ['/', '/index.html', '/style.css', '/fitness.css', '/shared.js', '/fitness.js', '/meals.js', '/app.js', '/manifest.json'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -23,19 +23,22 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   // Don't cache API calls or cross-origin requests (fonts, etc).
   if (url.pathname.startsWith('/api/')) return;
-  if (!url.origin.includes(self.location.origin)) return;
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request).then(res => {
-      if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
+      if (res.ok) {
+        const copy = res.clone(); // before the page starts reading the body
+        e.waitUntil(caches.open(CACHE).then(c => c.put(e.request, copy)));
+      }
       return res;
-    }).catch(() => caches.match(e.request))
+    }).catch(async () => (await caches.match(e.request)) || (e.request.mode === 'navigate' ? caches.match('/') : Response.error()))
   );
 });
 
 self.addEventListener('push', e => {
   let data = {};
   try { data = e.data.json(); } catch { /* ignore malformed payload */ }
-  e.waitUntil(self.registration.showNotification(data.title || 'MealPlanner', {
+  e.waitUntil(self.registration.showNotification(data.title || 'Iron Forge', {
     body: data.body || '',
     data: { url: data.url || '/' },
   }));

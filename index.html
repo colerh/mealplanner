@@ -1,100 +1,136 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f59e0b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="MealPlanner">
-  <title>MealPlanner</title>
+  <meta name="apple-mobile-web-app-title" content="Iron Forge">
+  <title>Iron Forge</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('mealplanner_theme') || 'light';</script>
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/fitness.css">
 </head>
 <body>
 
 <div id="toast" class="toast"></div>
 <div id="offline-banner" class="offline-banner">📡 Offline — showing saved data, changes will sync when you're back online</div>
 
-<!-- ── Menu overlay (mobile) ───────────────────────── -->
+<!-- Navigation items are filled in by buildNav() in app.js -->
 <div id="menu-overlay">
   <div class="menu-sheet">
     <div class="menu-sheet-title">More</div>
-    <div class="menu-grid">
-      <div class="menu-item" data-tab="pantry">
-        <div class="menu-item-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v9l9 5 9-5V8"/><path d="M12 13v9"/></svg></div>
-        <div class="menu-item-label">Pantry</div>
-      </div>
-      <div class="menu-item" data-tab="shopping">
-        <div class="menu-item-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h2l2.4 12.2a2 2 0 0 0 2 1.6H18a2 2 0 0 0 2-1.6L21.5 7H5.5"/></svg></div>
-        <div class="menu-item-label">Shopping</div>
-      </div>
-      <div class="menu-item" data-tab="settings">
-        <div class="menu-item-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9aa0c4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></div>
-        <div class="menu-item-label">Settings</div>
-      </div>
-      <div class="menu-item" data-tab="tv">
-        <div class="menu-item-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fb7185" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
-        <div class="menu-item-label">TV Mode</div>
-      </div>
-    </div>
-    <button class="btn btn-ghost" style="width:100%" onclick="document.getElementById('menu-overlay').classList.remove('open')">Close</button>
+    <div class="menu-grid" id="menu-grid"></div>
+    <button class="btn btn-ghost btn-block" id="menu-close">Close</button>
   </div>
 </div>
 
 <div id="app">
 
-  <!-- ── Sidebar (desktop) ─────────────────────────── -->
   <nav id="sidebar">
-    <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5V6.5"/></svg> MealPlanner</div>
-
-    <a class="nav-item active" data-tab="plan">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-      Plan
-    </a>
-    <a class="nav-item" data-tab="recipes">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5V6.5"/></svg>
-      Recipes
-    </a>
-    <a class="nav-item" data-tab="pantry">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v9l9 5 9-5V8"/><path d="M12 13v9"/></svg>
-      Pantry
-    </a>
-    <a class="nav-item" data-tab="shopping">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h2l2.4 12.2a2 2 0 0 0 2 1.6H18a2 2 0 0 0 2-1.6L21.5 7H5.5"/></svg>
-      Shopping
-    </a>
-    <a class="nav-item" data-tab="settings">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-      Settings
-    </a>
-    <a class="nav-item" data-tab="tv">
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-      TV Mode
-    </a>
-
+    <div class="logo" id="sidebar-logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14M18 5v14M2 9v6M22 9v6M6 12h12"/></svg> Iron Forge</div>
+    <div id="sidebar-items"></div>
     <div class="spacer"></div>
-
-    <button id="install-btn" class="btn btn-ghost btn-sm" style="display:none;margin-bottom:8px">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Install
-    </button>
-    <button id="sidebar-theme-btn" class="theme-toggle">🌙 Dark</button>
+    <button id="install-btn" class="btn btn-ghost btn-sm" style="display:none">Install App</button>
+    <button class="theme-toggle" data-theme-toggle>🌙 Dark</button>
+    <div class="sidebar-footer" id="sidebar-profile" hidden>
+      <div id="profile-avatar" class="lb-avatar" style="width:30px;height:30px;font-size:12px"></div>
+      <span id="profile-name"></span>
+    </div>
   </nav>
 
-  <!-- ── Main ──────────────────────────────────────── -->
   <main id="main">
+    <div id="meals-subnav"></div>
 
-    <!-- Plan (weekly calendar) -->
-    <div id="tab-plan" class="tab-content active">
+    <div id="tab-home" class="tab-content active">
+      <div id="home-rings"></div>
+      <div id="home-meals" class="card"></div>
+      <div class="home-feed-label">Recent Activity</div>
+      <div id="home-feed"></div>
+    </div>
+
+    <!-- ── Fitness ─────────────────────────────────── -->
+    <div id="tab-log" class="tab-content"></div>
+
+    <div id="tab-health" class="tab-content"></div>
+
+    <div id="tab-progress" class="tab-content">
+      <div class="top-bar"><h1 style="margin:0">Progress</h1></div>
+      <div class="toggle-group">
+        <button class="toggle-btn active" data-range="week">Week</button>
+        <button class="toggle-btn"        data-range="month">Month</button>
+        <button class="toggle-btn"        data-range="all">All Time</button>
+      </div>
+      <div id="progress-charts"></div>
+    </div>
+
+    <div id="tab-goals" class="tab-content">
+      <div class="top-bar"><h1 style="margin:0">Goals</h1></div>
+      <div id="goals-display"></div>
+      <div id="goals-form"></div>
+    </div>
+
+    <div id="tab-muscle" class="tab-content">
+      <div class="top-bar"><h1 style="margin:0">Muscle Map</h1></div>
+      <div class="card">
+        <h2>This Week's Coverage</h2>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px;font-size:13px">
+          <span style="color:var(--green)">● 2+ sessions</span>
+          <span style="color:var(--amber)">● 1 session</span>
+          <span style="color:var(--text2)">● Not trained</span>
+        </div>
+        <div class="body-viewers">
+          <div class="body-viewer-wrap">
+            <div class="body-viewer-label">Front</div>
+            <div id="muscle-front-view"></div>
+          </div>
+          <div class="body-viewer-wrap">
+            <div class="body-viewer-label">Back</div>
+            <div id="muscle-back-view"></div>
+          </div>
+        </div>
+        <div id="muscle-grid" class="muscle-grid"></div>
+      </div>
+    </div>
+
+    <div id="tab-history" class="tab-content">
+      <div class="top-bar"><h1 style="margin:0">History</h1></div>
+      <div id="history-list"></div>
+    </div>
+
+    <div id="tab-templates" class="tab-content">
+      <div class="top-bar">
+        <h1 style="margin:0">Templates</h1>
+        <button class="btn btn-primary btn-sm" id="new-template-btn">+ New</button>
+      </div>
+      <div id="templates-list"></div>
+    </div>
+
+    <div id="tab-leaderboard" class="tab-content">
+      <div class="top-bar"><h1 style="margin:0">Leaderboard</h1></div>
+      <div class="card">
+        <h2>Social Code</h2>
+        <p style="color:var(--text2);font-size:13px;margin-bottom:12px">
+          Share this code with family &amp; friends. +10 pts per workout, +5 each for hitting protein / calories / sleep goals.
+        </p>
+        <div style="display:flex;gap:8px">
+          <input id="lb-family-code" type="text" placeholder="e.g. SMITH2025" style="text-transform:uppercase;letter-spacing:.05em;font-weight:600">
+          <button class="btn btn-primary" id="lb-save-code">Save</button>
+        </div>
+      </div>
+      <div class="card"><h2>Standings</h2><div id="lb-list"></div></div>
+    </div>
+
+    <!-- ── Meals ───────────────────────────────────── -->
+    <div id="tab-plan" class="tab-content">
       <div class="top-bar"><h1 style="margin:0">Meal Plan</h1></div>
       <div id="plan-content"></div>
     </div>
 
-    <!-- Recipes (list / detail / form / import all rendered here by JS) -->
     <div id="tab-recipes" class="tab-content"></div>
 
-    <!-- Pantry -->
     <div id="tab-pantry" class="tab-content">
       <div class="top-bar">
         <h1 style="margin:0">Pantry</h1>
@@ -103,19 +139,16 @@
       <div id="pantry-content"></div>
     </div>
 
-    <!-- Shopping -->
     <div id="tab-shopping" class="tab-content">
       <div class="top-bar"><h1 style="margin:0">Shopping List</h1></div>
       <div id="shopping-content"></div>
     </div>
 
-    <!-- Settings -->
     <div id="tab-settings" class="tab-content">
       <div class="top-bar"><h1 style="margin:0">Settings</h1></div>
       <div id="settings-content"></div>
     </div>
 
-    <!-- TV Mode (kitchen-tablet dashboard) -->
     <div id="tab-tv" class="tab-content">
       <div id="tv-content"></div>
     </div>
@@ -123,30 +156,11 @@
   </main>
 </div>
 
-<!-- ── Bottom nav (mobile only) ────────────────────── -->
-<nav id="bottom-nav">
-  <div class="nav-item active" data-tab="plan">
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-    Plan
-  </div>
-  <div class="nav-item" data-tab="pantry">
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v9l9 5 9-5V8"/><path d="M12 13v9"/></svg>
-    Pantry
-  </div>
-  <div class="nav-item recipes-btn" data-tab="recipes">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5V6.5"/></svg>
-    <span>Recipes</span>
-  </div>
-  <div class="nav-item" data-tab="shopping">
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h2l2.4 12.2a2 2 0 0 0 2 1.6H18a2 2 0 0 0 2-1.6L21.5 7H5.5"/></svg>
-    Shop
-  </div>
-  <div class="nav-item" id="menu-btn">
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-    Menu
-  </div>
-</nav>
+<nav id="bottom-nav"></nav>
 
+<script src="/shared.js"></script>
+<script src="/fitness.js"></script>
+<script src="/meals.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

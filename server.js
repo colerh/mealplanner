@@ -49,4 +49,4 @@ app.post('/api/push-subscribe',   wrap(pushSubscribe.handler));
 app.delete('/api/push-subscribe', wrap(pushSubscribe.handler));
 
 const port = process.env.PORT || 3000;
-app.listen(port, '127.0.0.1', () => console.log(`MealPlanner → http://localhost:${port}`));
+app.listen(port, '127.0.0.1', () => console.log(`Iron Forge → http://localhost:${port}`));

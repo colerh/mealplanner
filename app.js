@@ -2898,7 +2898,7 @@ function renderSettingsTab() {
   }
 
   content.querySelector('#export-btn').addEventListener('click', () => {
-    const data = { recipes: getRecipes(), pantry: getPantry(), mealPlan: getMealPlan(), shoppingList: getShopping(), settings: getSettings(), exportedAt: new Date().toISOString() };
+    const data = { recipes: getRecipes(), pantry: getPantry(), mealPlan: getMealPlan(), shoppingList: getShopping(), settings: getSettings(), cookLog: getCookLog(), mealTemplates: getMealTemplates(), collections: getCollections(), aisleMap: getAisleMap(), exportedAt: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2917,6 +2917,10 @@ function renderSettingsTab() {
       if (data.mealPlan) setMealPlan(data.mealPlan);
       if (data.shoppingList) setShopping(data.shoppingList);
       if (data.settings) setSettings(data.settings);
+      if (data.cookLog) setCookLog(data.cookLog);
+      if (data.mealTemplates) setMealTemplates(data.mealTemplates);
+      if (data.collections) setCollections(data.collections);
+      if (data.aisleMap) ls.set('mealplanner_aisleMap', data.aisleMap);
       toast('Import complete.', 'success');
       renderSettingsTab();
     } catch { toast('Import failed: invalid file.', 'error'); }
